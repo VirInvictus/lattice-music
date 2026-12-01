@@ -147,6 +147,7 @@ def _plan_mp3(path: str, fp: FilePlan, apply: bool) -> None:
     except Exception:
         return  # no APEv2 tag
     try:
+        saved_ape = False
         ape_keys = [k for k in ape if k.lower() == APE_RATING_KEY]
         for key in ape_keys:
             raw = ape[key]
@@ -155,7 +156,11 @@ def _plan_mp3(path: str, fp: FilePlan, apply: bool) -> None:
                 fp.removals.append(f"APEv2:{key}={text!r}")
                 if apply:
                     del ape[key]
-        if apply and ape_keys:
+                    saved_ape = True
+        # Gate the rewrite on a real removal, not on the key's presence: a
+        # rating-0 APEv2 shell (kept by the nonzero-only rule) must not
+        # trigger a byte-changing save.
+        if apply and saved_ape:
             if list(ape.keys()):
                 ape.save()
             else:
@@ -165,6 +170,10 @@ def _plan_mp3(path: str, fp: FilePlan, apply: bool) -> None:
 
 
 def _plan_vorbis(path: str, audio, fp: FilePlan, apply: bool) -> None:
+    # A valid container can carry no tag block at all (MutagenFile leaves
+    # tags None); that is clean, not an AttributeError.
+    if not audio.tags:
+        return
     for key in list(audio.tags.keys()):
         kl = key.lower()
         if not is_vorbis_rating_key(kl):
@@ -179,6 +188,8 @@ def _plan_vorbis(path: str, audio, fp: FilePlan, apply: bool) -> None:
 
 
 def _plan_mp4(path: str, audio, fp: FilePlan, apply: bool) -> None:
+    if not audio.tags:
+        return
     for key in list(audio.tags.keys()):
         kl = key.lower() if isinstance(key, str) else str(key).lower()
         if not is_mp4_rating_key(kl):
@@ -193,6 +204,8 @@ def _plan_mp4(path: str, audio, fp: FilePlan, apply: bool) -> None:
 
 
 def _plan_asf(path: str, audio, fp: FilePlan, apply: bool) -> None:
+    if not audio.tags:
+        return
     for key in list(audio.tags.keys()):
         kl = key.lower()
         if not is_asf_rating_key(kl):
@@ -268,14 +281,18 @@ def run_stripratings(
 
         if protected_roots is None:
             protected_roots = get_rating_protected_roots()
-        root_abs = os.path.abspath(root)
+        # realpath on both sides: abspath leaves symlinks unresolved, so a
+        # link pointing into a protected library used to bypass the guard
+        # entirely and strip the owner's hand ratings through it.
+        root_real = os.path.realpath(os.path.expanduser(root))
         for protected in protected_roots:
-            if root_abs == protected or root_abs.startswith(protected + os.sep):
-                rel_parts = os.path.relpath(root_abs, protected).split(os.sep)
+            prot_real = os.path.realpath(os.path.expanduser(protected))
+            if root_real == prot_real or root_real.startswith(prot_real + os.sep):
+                rel_parts = os.path.relpath(root_real, prot_real).split(os.sep)
                 if STAGING_DIR not in rel_parts:
                     print(
-                        f"error: refusing --apply: {root_abs} is under the "
-                        f"rating-protected root {protected} "
+                        f"error: refusing --apply: {root_real} is under the "
+                        f"rating-protected root {prot_real} "
                         "(config rating_protected_roots); a library this "
                         "guarded may carry its owner's own hand ratings in "
                         "its tags. Dry-run previews still work; the staging "
@@ -397,6 +414,7 @@ def run_stripratings(
 
         log(f"Stripping rating tags from {len(rated)} file(s) under {root}")
         stripped = 0
+        applied_removals = 0
         write_errors = errors
         for plan in rated:
             rel = os.path.relpath(plan.path, root)
@@ -411,6 +429,7 @@ def run_stripratings(
                 log(f"  {rel}: no rating tags at write time (skipped)")
                 continue
             stripped += 1
+            applied_removals += len(r.removals)
             for removal in r.removals:
                 log(f"  {rel}: removed {removal}")
         log(f"-> stripped {stripped} file(s); {write_errors} error(s).")
@@ -422,7 +441,10 @@ def run_stripratings(
                     False,
                     {
                         "files_with_ratings": len(rated),
-                        "removed": total_removals,
+                        # What the write pass actually removed, not what the
+                        # planning pass planned: the two diverge when a file
+                        # errors or loses its tags between passes.
+                        "removed": applied_removals,
                         "errors": write_errors,
                     },
                 ),

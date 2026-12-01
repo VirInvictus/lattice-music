@@ -14,12 +14,14 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from mutagen.apev2 import TEXT, APEv2, APEValue
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3, POPM, TXXX
 
 from lattice import cli
+from lattice.modes import stripratings
 from lattice.modes.stripratings import (
     FilePlan,
     _plan_asf,
@@ -384,6 +386,106 @@ class RatingProtectionTests(unittest.TestCase):
                 root, dry_run=dry_run, assume_yes=True, protected_roots=protected_roots
             )
         return rc, buf.getvalue() + err.getvalue()
+
+
+class StripRatingsHardeningTests(unittest.TestCase):
+    """The v6.6.2 hardening: symlinked protected roots refuse, untagged
+    containers plan clean instead of AttributeError, a rating-0 APEv2 shell
+    triggers no rewrite, and --apply --json reports the write pass's actual
+    removal count."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_symlink_into_protected_root_refuses(self):
+        prot = self.root / "ProtectedMusic"
+        prot.mkdir()
+        (prot / "Unfiltered").mkdir()
+        link = self.root / "Link"
+        link.symlink_to(prot)
+        # The staging inbox inside the protected tree stays strippable...
+        rc = run_stripratings(
+            str(link / "Unfiltered"),
+            dry_run=False,
+            assume_yes=True,
+            quiet=True,
+            protected_roots=[str(prot)],
+        )
+        self.assertEqual(rc, 0)
+        # ...but the library itself refuses, reached through the symlink or not.
+        rc = run_stripratings(
+            str(link),
+            dry_run=False,
+            assume_yes=True,
+            quiet=True,
+            protected_roots=[str(prot)],
+        )
+        self.assertEqual(rc, 2)
+
+    def test_untagged_container_plans_clean(self):
+        for name, cls in (
+            ("MP4", stripratings.MP4),
+            ("FLAC", stripratings.FLAC),
+            ("ASF", stripratings.ASF),
+        ):
+            with self.subTest(container=name):
+                fake = mock.MagicMock(spec=cls)
+                fake.tags = None
+                with mock.patch.object(stripratings, "MutagenFile", return_value=fake):
+                    fp = strip_ratings_from_file(
+                        f"/nowhere/x.{name.lower()}", apply=False
+                    )
+                self.assertIsNone(fp.error)
+                self.assertEqual(fp.removals, [])
+
+    def test_ape_rating_zero_shell_is_not_rewritten(self):
+        mp3 = self.root / "t.mp3"
+        shutil.copy(MP3_SRC, mp3)
+        # Remove the fixture's own nonzero ratings first so the only rating
+        # left is the zero shell the nonzero-only rule keeps.
+        strip_ratings_from_file(str(mp3), apply=True)
+        ape = APEv2()
+        ape["Rating"] = APEValue("0", TEXT)
+        ape.save(str(mp3))
+        before = mp3.read_bytes()
+        fp = strip_ratings_from_file(str(mp3), apply=True)
+        self.assertEqual(fp.removals, [])
+        self.assertIsNone(fp.error)
+        self.assertEqual(mp3.read_bytes(), before)
+
+    def test_apply_json_removed_counts_the_write_pass(self):
+        mp3 = self.root / "t.mp3"
+        shutil.copy(MP3_SRC, mp3)
+        real = stripratings.strip_ratings_from_file
+
+        def vanishing(path, apply=False):
+            # Simulate the tags vanishing between the planning and write
+            # passes; the JSON summary must report 0 removed, not the
+            # planned count.
+            if apply:
+                return FilePlan(path=path, removals=[])
+            return real(path, apply=False)
+
+        buf = io.StringIO()
+        with mock.patch.object(
+            stripratings, "strip_ratings_from_file", side_effect=vanishing
+        ):
+            with contextlib.redirect_stdout(buf):
+                rc = run_stripratings(
+                    str(self.root),
+                    dry_run=False,
+                    assume_yes=True,
+                    quiet=True,
+                    json_mode=True,
+                )
+        doc = json.loads(buf.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertEqual(doc["counts"]["files_with_ratings"], 1)
+        self.assertEqual(doc["counts"]["removed"], 0)
 
 
 if __name__ == "__main__":

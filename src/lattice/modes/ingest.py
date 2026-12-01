@@ -163,7 +163,10 @@ def run_ingest(
 
     results: list[tuple[str, int, str]] = []
     for name, fn in stages:
-        if apply and not _confirm(name.split(" (")[0]):
+        # The --json run is a machine shape that proceeds the way a pipeline
+        # does (the stripratings convention): a prompt on stdout would
+        # corrupt the summary.
+        if apply and not json_mode and not _confirm(name.split(" (")[0]):
             results.append((name, -1, "declined by user; skipped"))
             continue
         if not quiet and not json_mode:
@@ -181,13 +184,20 @@ def run_ingest(
 
     digest_note = "skipped (dry run: the post-state would be hypothetical)"
     if apply:
-        # The sidecars live beside the root the ritual ran over, never
-        # beside the summary (which may be stdout).
+        # The digest must describe the tree the ritual built: after an
+        # applied genreMap stage the layout is Genre/Artist/Album, and the
+        # hardcoded {artist}/{album} here used to flag every genre-filed
+        # album as a stray wrong-depth finding. The sidecars live beside the
+        # root the ritual ran over, never beside the summary (which may be
+        # stdout).
+        genremap_ok = any(
+            name.startswith("genreMap") and rc == 0 for name, rc, _note in results
+        )
         digest_path = directory / "ingest_health.txt"
         rc = run_health(
             directory,
             str(digest_path),
-            layout="{artist}/{album}",
+            layout="{genre}/{artist}/{album}" if genremap_ok else "{artist}/{album}",
             quiet=True,
         )
         digest_note = f"exit {rc}; report: {digest_path}"

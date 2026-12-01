@@ -42,7 +42,7 @@ from vir_tui import core as ui
 
 from lattice.config import VERSION
 from lattice.tags import get_all_tags
-from lattice.utils import is_audio, iter_audio_dirs
+from lattice.utils import _make_pbar, is_audio, iter_audio_dirs
 
 _API = "https://lrclib.net"
 _UA = f"lattice-music/{VERSION}"
@@ -237,14 +237,20 @@ def run_lyrics(
     results: list[TrackResult] = []
     if files:
         last = len(files) - 1
-        for i, path in enumerate(ui.tqdm(files, desc=ui.info("Looking up lyrics"))):
+        pbar = _make_pbar(len(files), ui.info("Looking up lyrics"), quiet)
+        for i, path in enumerate(files):
             sidecar = _sidecar_path(path)
             if not force and os.path.exists(sidecar):
                 results.append(TrackResult(path, ST_EXISTS))
             else:
-                results.append(_lookup_one(path, fetch))
-            if i < last and sleep_s:
-                time.sleep(sleep_s)
+                r = _lookup_one(path, fetch)
+                results.append(r)
+                # Pace only real API traffic: an already-sided track made no
+                # request, and an untagged file returns before the fetch.
+                if sleep_s and r.status != ST_UNTAGGED and i < last:
+                    time.sleep(sleep_s)
+            pbar.update(1)
+        pbar.close()
 
     matches = [r for r in results if r.status in _MATCH_STATUSES]
     exists = sum(1 for r in results if r.status == ST_EXISTS)
@@ -283,11 +289,13 @@ def run_lyrics(
         )
 
     if dry_run:
-        print("\nDry run: no files modified.")
+        if not quiet:
+            print("\nDry run: no files modified.")
         return 0
 
     if not matches:
-        print(ui.success("Nothing to write."))
+        if not quiet:
+            print(ui.success("Nothing to write."))
         return 1 if errors else 0
 
     log_fh = None

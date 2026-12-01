@@ -13,7 +13,9 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import lattice.modes.ingest as ingest_mod
 from lattice import cli, tui
 from lattice.modes.ingest import run_ingest
 
@@ -248,6 +250,66 @@ class IngestWiringTests(unittest.TestCase):
             self.assertIn("declined by user; skipped", summary)
             # Nothing moved: every stage was declined.
             self.assertTrue((album / "01.flac").exists())
+
+
+class IngestJsonModeTests(_Tree):
+    """--apply --json is a machine shape: no per-stage prompts (a prompt on
+    stdout would corrupt the summary; the stripratings convention), and the
+    post-state digest describes the tree the ritual actually built
+    (Genre/Artist/Album after an applied genreMap stage)."""
+
+    def _patched_stages(self, health, confirm_side_effect=None):
+        patches = [
+            mock.patch.object(ingest_mod, "run_stripratings", return_value=0),
+            mock.patch.object(ingest_mod, "run_genremap", return_value=0),
+            mock.patch.object(ingest_mod, "run_apestrip", return_value=0),
+            mock.patch.object(ingest_mod, "run_clean", return_value=0),
+            mock.patch.object(ingest_mod, "run_health", health),
+        ]
+        if confirm_side_effect is None:
+            patches.append(
+                mock.patch.object(
+                    ingest_mod,
+                    "_confirm",
+                    side_effect=AssertionError("prompted under --json"),
+                )
+            )
+        else:
+            patches.append(
+                mock.patch.object(
+                    ingest_mod, "_confirm", side_effect=confirm_side_effect
+                )
+            )
+        return patches
+
+    def test_apply_json_prompts_nothing_and_uses_genre_layout(self):
+        health = mock.MagicMock(return_value=0)
+        buf = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for p in self._patched_stages(health):
+                stack.enter_context(p)
+            stack.enter_context(contextlib.redirect_stdout(buf))
+            rc = run_ingest(self.root, apply=True, quiet=True, json_mode=True)
+        doc = json.loads(buf.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertFalse(doc["dry_run"])
+        self.assertEqual(
+            health.call_args.kwargs.get("layout"), "{genre}/{artist}/{album}"
+        )
+
+    def test_declined_genremap_keeps_the_plain_layout(self):
+        health = mock.MagicMock(return_value=0)
+
+        def declining(stage):
+            return not stage.startswith("genreMap")
+
+        with contextlib.ExitStack() as stack:
+            for p in self._patched_stages(health, confirm_side_effect=declining):
+                stack.enter_context(p)
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            rc = run_ingest(self.root, apply=True, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(health.call_args.kwargs.get("layout"), "{artist}/{album}")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.6.2 (2026-12-01)
+
+Write-path hardening in the rating stripper and the FLAC-to-Opus converter, plus two workflow bugs in the ingest ritual and the lyrics fetcher (issues #17, #18, #20):
+
+- `--stripRatings` no longer strips through a symlink: the protected-root guard resolves both sides with realpath, so a link pointing into a rating-protected library refuses with exit 2 exactly like the real path. Untagged FLAC/OGG/Opus/MP4/WMA containers (carrying no tag block at all) plan as clean files instead of crashing the run with an AttributeError. An APEv2 rating-0 shell no longer triggers a byte-changing rewrite: the save is gated on an actual removal, keeping both the zero-shell contract and byte-identical idempotence. And `--apply --json` reports the removals the write pass actually made, not the planning pass's count, so a file that errors or loses its tags between passes no longer inflates the summary (#17).
+- `scripts/flac2opus.py` can no longer destroy data in multi-format folders. A pre-existing same-stem `.opus` is skipped outright: `ffmpeg -y` used to overwrite it, and any later verification failure then deleted it. Every conversion now encodes to a `.part` temp file that is committed with an atomic replace only after the duration check, the tag copy, and the save all succeed; any failure cleans up only the temp file, keeps the original FLAC, and the batch continues. The FLAC's own `REPLAYGAIN_*` Vorbis comments are no longer copied verbatim onto the Opus output (they are computed for the lossless stream at the wrong reference for Opus; rescan the new files with `lattice --replayGain`) (#18).
+- `--ingest --apply --json` no longer prints per-stage prompts into the JSON summary (a machine run proceeds the way a pipeline does), and the post-state health digest reads the tree at the layout the ritual built: Genre/Artist/Album after an applied genreMap stage, instead of flagging every genre-filed album as a stray wrong-depth finding. A declined genreMap stage (interactive runs) keeps the plain `{artist}/{album}` layout (#20).
+- `--lyrics` paces only real LRCLIB traffic: an already-sided track and an untagged file make no request and take no sleep, so an incremental run over a large sided library no longer burns half a second per local skip. Its progress bar routes through the shared progress dispatch (TUI progress boxes work), and `--quiet` now prints nothing at all (#20).
+
 ## v6.6.1 (2026-12-01)
 
 Machine-surface purity, selector hardening, four parser edge cases, and resume correctness (issues #15, #19, #21, #22):

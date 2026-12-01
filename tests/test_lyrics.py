@@ -344,5 +344,59 @@ class LyricsDispatchTests(unittest.TestCase):
             self._main(["--lyrics", "--apestrip", str(self.root)])
 
 
+class LyricsQuietAndPacingTests(unittest.TestCase):
+    """The v6.6.2 pacing fix: the rate-limit sleep rides real LRCLIB traffic
+    only (an already-sided track made no request; an untagged file returns
+    before the fetch), the progress bar routes through _make_pbar, and
+    quiet=True silences every stdout and stderr line."""
+
+    def test_no_sleep_for_already_sided_or_untagged(self):
+        with tempfile.TemporaryDirectory() as td:
+            for i in range(3):
+                _tagged_mp3(Path(td) / f"s{i}.mp3")
+                (Path(td) / f"s{i}.lrc").write_text("[00:01.00] hi\n", encoding="utf-8")
+            _untagged_mp3(Path(td) / "u.mp3")
+            sleeps: list[float] = []
+            with mock.patch.object(
+                lyrics.time, "sleep", side_effect=lambda s: sleeps.append(s)
+            ):
+                rc = run_lyrics(
+                    td, dry_run=True, sleep_s=0.5, quiet=True, fetch=_fake_fetch(None)
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(sleeps, [])
+
+    def test_quiet_prints_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            _untagged_mp3(Path(td) / "u.mp3")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = run_lyrics(
+                    td, dry_run=True, sleep_s=0.5, quiet=True, fetch=_fake_fetch(None)
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
+
+    def test_sleep_paces_real_lookups(self):
+        with tempfile.TemporaryDirectory() as td:
+            _untagged_mp3(Path(td) / "a.mp3")  # first: no fetch, no sleep
+            for name in ("b.mp3", "c.mp3"):
+                _tagged_mp3(Path(td) / name)
+            sleeps: list[float] = []
+            with mock.patch.object(
+                lyrics.time, "sleep", side_effect=lambda s: sleeps.append(s)
+            ):
+                rc = run_lyrics(
+                    td,
+                    dry_run=True,
+                    sleep_s=0.5,
+                    quiet=True,
+                    fetch=_fake_fetch(exact=_exact()),
+                )
+            self.assertEqual(rc, 0)
+            # After b only: a is untagged, c is the last file.
+            self.assertEqual(sleeps, [0.5])
+
+
 if __name__ == "__main__":
     unittest.main()
