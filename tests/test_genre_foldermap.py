@@ -1,6 +1,7 @@
 import contextlib
 import io
 import re
+import shutil
 import tempfile
 import unittest
 from collections import namedtuple
@@ -1104,6 +1105,134 @@ class BlankRevertRefusalTests(unittest.TestCase):
             _make_tree(root, {"A/01.mp3": "x"})
             rc = cli.main(["--genreMap", str(root), "--revert", "   "])
             self.assertEqual(rc, 2)
+
+
+class ManifestWriteAheadTests(unittest.TestCase):
+    """Each apply move records a pending intent row before it runs and its
+    completed row after, flushed and fsynced, so a manifest that cannot take
+    a record refuses the move instead of leaving a completed move with no
+    undo (issue #16). Revert's two-path inference resolves every
+    interruption window: an unapplied intent skips, a completed-but-
+    unrecorded move restores, and rows whose occupants both exist are never
+    overwritten."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        _make_tree(self.root, {"A/01.mp3": "x"})
+        self.man = self.root / "man.tsv"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_manifest_write_failure_refuses_the_move(self):
+        class Full:
+            def write(self, s):
+                raise OSError(28, "No space left on device")
+
+            def close(self):
+                pass
+
+        with gf.Runner(self.root / "m.tsv", dry_run=False, quiet=True) as runner:
+            # __enter__ opened a real file and wrote the headers; swap in
+            # the failing surface for the move records themselves.
+            runner.mf.close()
+            runner.mf = Full()
+            src = self.root / "A/01.mp3"
+            dst = self.root / "Rock/A"
+            runner.do_move(src, dst, "dir")
+            self.assertTrue(src.exists())
+            self.assertFalse(dst.exists())
+            self.assertEqual(runner.stats.get("manifest_refused"), 1)
+        # The manifest on disk holds only the headers: nothing was recorded,
+        # so nothing was allowed to move.
+        self.assertEqual(
+            [
+                ln
+                for ln in (self.root / "m.tsv").read_text(encoding="utf-8").splitlines()
+                if ln and not ln.startswith("#")
+            ],
+            [],
+        )
+
+    def test_apply_records_pending_then_completed_rows(self):
+        records = [FakeAD(str(self.root / "A"), "Rock")]
+        moves, issues, sources = gf.build_plan(records, self.root)
+        self.assertEqual(issues, [])
+        man = self.root / "m.tsv"
+        with gf.Runner(man, dry_run=False, quiet=True) as runner:
+            gf.execute(moves, sources, runner)
+        rows = [
+            ln
+            for ln in man.read_text(encoding="utf-8").splitlines()
+            if ln and not ln.startswith("#")
+        ]
+        pending = [ln for ln in rows if ln.endswith("\tpending")]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len(pending), 1)
+        # The round trip still restores the tree byte-for-byte.
+        rc = gf.revert(man, dry_run=False, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertTrue((self.root / "A/01.mp3").exists())
+
+    def test_unapplied_intent_is_skipped_without_overwrite(self):
+        src = self.root / "A"
+        dst = self.root / "Rock/A"
+        self.man.write_text(
+            f"# header\n{src}\t{dst}\t2026-12-01T00:00:00\tpending\n",
+            encoding="utf-8",
+        )
+        rc = gf.revert(self.man, dry_run=False, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertTrue(src.exists())
+        self.assertFalse(dst.exists())
+
+    def test_completed_but_unrecorded_move_still_reverts(self):
+        # Crash window between the rename and the completed row: only the
+        # pending intent exists, dst populated, src gone. The intent alone
+        # must restore the tree.
+        src = self.root / "A"
+        dst = self.root / "Rock/A"
+        dst.parent.mkdir(parents=True)
+        shutil.move(str(src), str(dst))
+        self.man.write_text(
+            f"# header\n{src}\t{dst}\t2026-12-01T00:00:00\tpending\n",
+            encoding="utf-8",
+        )
+        rc = gf.revert(self.man, dry_run=False, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual((src / "01.mp3").read_text(encoding="utf-8"), "x")
+        self.assertFalse(dst.exists())
+
+    def test_both_occupants_present_is_never_overwritten(self):
+        (self.root / "Rock/A").mkdir(parents=True)
+        (self.root / "Rock/A/02.mp3").write_text("y", encoding="utf-8")
+        src = self.root / "A"
+        dst = self.root / "Rock/A"
+        self.man.write_text(
+            f"# header\n{src}\t{dst}\t2026-12-01T00:00:00\tpending\n",
+            encoding="utf-8",
+        )
+        rc = gf.revert(self.man, dry_run=False, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual((src / "01.mp3").read_text(encoding="utf-8"), "x")
+        self.assertEqual((dst / "02.mp3").read_text(encoding="utf-8"), "y")
+
+    def test_run_genremap_refuses_on_an_unwritable_manifest(self):
+        # The issue's own repro shape: a manifest that accepts the open but
+        # rejects every write. Nothing may move, and the run is not clean.
+        fixtures = Path(__file__).parent / "fixtures" / "library"
+        src_file = fixtures / "Cursive" / "Domestica" / "01 - The Casualty.mp3"
+        (self.root / "A").mkdir(exist_ok=True)
+        shutil.copy(src_file, self.root / "A/01.mp3")
+        full = self.root / "full.tsv"
+        full.symlink_to("/dev/full")
+        rc = gf.run_genremap(
+            self.root, apply=True, allow_new_genre=True, quiet=True, log_path=str(full)
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue((self.root / "A/01.mp3").exists())
+        self.assertFalse((self.root / "Rock").exists())
 
 
 if __name__ == "__main__":

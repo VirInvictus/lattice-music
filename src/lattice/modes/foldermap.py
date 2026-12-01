@@ -20,6 +20,7 @@ mode (lattice.vfs), so the preview's prunes and stats match the apply run.
 """
 
 import argparse
+import os
 import re
 import sys
 from collections import Counter, namedtuple
@@ -471,6 +472,26 @@ class Runner:
             self._emit(f"CROSS-DEVICE (refused): {src}  ->  {dst}")
             self.stats["cross_device_refused"] += 1
             return
+        if not self.dry_run and self.mf:
+            # Write-ahead: the pending intent record is durable (flush +
+            # fsync) before anything moves, so a manifest that cannot take a
+            # record refuses the move instead of leaving a completed move
+            # with no undo. A pending record whose move never applied is
+            # resolved by revert's two-path inference: src still exists, so
+            # nothing is undone and nothing is overwritten.
+            try:
+                ts = datetime.now().isoformat(timespec="seconds")
+                self.mf.write(f"{src}\t{dst}\t{ts}\tpending\n")
+                self.mf.flush()
+                os.fsync(self.mf.fileno())
+            except OSError as e:
+                self._emit(f"MANIFEST WRITE FAILED (refused): {src}  ->  {dst}")
+                self.stats["manifest_refused"] += 1
+                print(
+                    f"error: cannot record the undo for {dst} ({e}); move refused",
+                    file=sys.stderr,
+                )
+                return
         self._emit(f"MV {kind}: {src}  ->  {dst}")
         self.stats[f"moved_{kind}"] += 1
         if not self.dry_run:
@@ -478,8 +499,19 @@ class Runner:
         self.vfs.move(src, dst)
         if not self.dry_run and self.mf:
             ts = datetime.now().isoformat(timespec="seconds")
-            self.mf.write(f"{src}\t{dst}\t{ts}\n")
-            self.mf.flush()
+            try:
+                self.mf.write(f"{src}\t{dst}\t{ts}\n")
+                self.mf.flush()
+            except OSError as e:
+                # The pending intent is already durable, so the move stays
+                # revertible even without its completed row; say so and keep
+                # going rather than crashing after the fact.
+                self.stats["manifest_unconfirmed"] += 1
+                print(
+                    f"[warn] completed row for {dst} not recorded ({e}); "
+                    "the pending intent still reverts this move",
+                    file=sys.stderr,
+                )
 
     def prune_empty(self, directory: Path) -> None:
         """Remove `directory` and any now-empty subdirectories beneath it.
@@ -566,25 +598,44 @@ def revert(manifest_path: Path, dry_run: bool, quiet: bool) -> int:
     if not manifest_path.is_file():
         print(f"error: no manifest at {manifest_path}", file=sys.stderr)
         return 1
-    pairs = parse_manifest(manifest_path.read_text(encoding="utf-8").splitlines())
+    raw_lines = manifest_path.read_text(encoding="utf-8").splitlines()
+    pairs = parse_manifest(raw_lines)
+    # Each apply move now records a pending intent row before it runs and its
+    # completed row after, so a move's (src, dst) can appear twice. Iterating
+    # in reverse hits the completed row first; once it restores the move, the
+    # pending twin is a no-op and is skipped silently via `restored`.
     # The Runner context gives a revert the same guarantees as an apply: each
     # restore goes through do_move, so it is logged, appended to the
     # .revert.tsv manifest (itself replayable), counted, and — in a dry-run —
     # recorded in `removed` so prune_up predicts the prunes apply performs.
     with Runner(manifest_path.with_suffix(".revert.tsv"), dry_run, quiet) as runner:
         prune_parents: set[Path] = set()
+        restored: set[tuple[str, str]] = set()
         # Reverse order so nested moves undo cleanly (deepest dst first).
         for src, dst in ui.tqdm(reversed(pairs), desc=ui.info("Reverting moves")):
+            if (src, dst) in restored:
+                continue
             srcp, dstp = Path(src), Path(dst)
+            if not dstp.exists() and srcp.exists():
+                # A pending intent whose move never applied (interrupted
+                # between the record and the rename): nothing to undo,
+                # nothing to overwrite.
+                runner._emit(f"UNAPPLIED (skipped): {srcp}")
+                runner.stats["unapplied"] += 1
+                continue
             if not dstp.exists():
                 runner._emit(f"MISSING (already reverted?): {dstp}")
                 runner.stats["missing"] += 1
                 continue
             if srcp.exists():
+                # Covers both occupants present (a collision the two-path
+                # inference refuses to overwrite) and a genuinely occupied
+                # source from an older manifest.
                 runner._emit(f"SRC EXISTS (skipped): {srcp}")
                 runner.stats["src_exists"] += 1
                 continue
             runner.do_move(dstp, srcp, "revert")
+            restored.add((src, dst))
             prune_parents.add(dstp.parent)
         # Clear out the genre/artist/album dirs vacated by the revert, walking
         # up from each and stopping at the first still-populated ancestor.
@@ -644,7 +695,9 @@ def run_genremap(
     only; apply performs the moves and appends each to a manifest TSV (default
     <root>/genre_foldermap.manifest.tsv, --log/log_path to override) that
     `lattice --genreMap --revert <manifest> --apply` replays in reverse.
-    Returns a process exit code: 1 when the root is unusable, else 0."""
+    Returns a process exit code: 1 when the root is unusable, when the
+    manifest is unwritable, or when any move was refused because its undo
+    record could not be made durable, else 0."""
     directory = Path(root).resolve()
     if not directory.is_dir():
         print(ui.error(f"{directory} is not a directory"))
@@ -687,23 +740,34 @@ def run_genremap(
             )
             return 0
 
-    with Runner(manifest, dry_run=not apply, quiet=quiet or json_mode) as runner:
-        execute(moves, source_dirs, runner, root=directory, staging=staging)
-        if json_mode:
-            print(
-                json_summary("genre_map", directory, not apply, dict(runner.stats)),
-                end="",
-            )
-        else:
-            _print_summary(runner.stats, not apply, label="reorganize", quiet=quiet)
-            if not quiet:
-                if apply:
-                    print(f"Manifest: {manifest}")
-                else:
-                    print(
-                        "\nDry run — nothing moved. Re-run with --apply to perform these moves."
-                    )
-    return 0
+    try:
+        with Runner(manifest, dry_run=not apply, quiet=quiet or json_mode) as runner:
+            execute(moves, source_dirs, runner, root=directory, staging=staging)
+            if json_mode:
+                print(
+                    json_summary("genre_map", directory, not apply, dict(runner.stats)),
+                    end="",
+                )
+            else:
+                _print_summary(runner.stats, not apply, label="reorganize", quiet=quiet)
+                if not quiet:
+                    if apply:
+                        print(f"Manifest: {manifest}")
+                    else:
+                        print(
+                            "\nDry run — nothing moved. Re-run with --apply to perform these moves."
+                        )
+    except OSError as e:
+        # The manifest could not be opened or its header written: with no
+        # durable undo surface, nothing was allowed to move.
+        print(
+            f"error: manifest {manifest} is unwritable ({e}); nothing moved",
+            file=sys.stderr,
+        )
+        return 1
+    # Moves whose undo record could not be made durable were refused in
+    # place; a run that refused anything is not a clean run.
+    return 1 if runner.stats.get("manifest_refused") else 0
 
 
 def main(argv: list[str] | None = None) -> int:

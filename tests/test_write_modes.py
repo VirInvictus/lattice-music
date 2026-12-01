@@ -495,14 +495,17 @@ class GenreMapDispatchTests(unittest.TestCase):
         self.assertTrue(manifest.exists())
         manifest_text = manifest.read_text(encoding="utf-8")
         self.assertIn("src<TAB>dst<TAB>time", manifest_text)
-        # One real move row: src<TAB>dst<TAB>timestamp.
+        # One move, two rows (the v6.6.3 write-ahead shape): the pending
+        # intent written durably before the rename, then the completed row
+        # after it.
         rows = [
             ln
             for ln in manifest_text.splitlines()
             if "\t" in ln and not ln.startswith("#")
         ]
-        self.assertEqual(len(rows), 1)
-        self.assertIn("Selected Ambient Works", rows[0])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([ln.endswith("\tpending") for ln in rows], [True, False])
+        self.assertTrue(all("Selected Ambient Works" in ln for ln in rows))
 
     def test_apply_moves_and_revert_restores(self):
         before = self._tree_hash()

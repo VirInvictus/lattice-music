@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.6.2  
+**Version:** 6.6.3  
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT
@@ -156,7 +156,7 @@ test suite. Mode dispatch itself is unchanged.
 | Genre authority build | `--genreTidy-build` | Scan (read-only through the shared scanner) and write the editable artist-to-genre authority TSV map (`--map`; default `<root>/genre_map.tsv`); re-runs preserve edits and append only new artists; compilations are flagged EXCLUDED, never enforced |
 | Genre authority apply | `--genreTidy-apply` | Retag every album whose genre is not on its artist's map line to the line's first (canonical) genre, through the package's one genre-write path; write mode, dry-run by default, log `<root>/genre_tidy.log` |
 | Import ritual | `--ingest` | Sequence the import stages over one root: stripRatings (over the staging inbox only; the ritual never rating-strips the filed library), then genreMap, then apestrip, then clean --all, then the post-state health digest, read at the layout the ritual built (Genre/Artist/Album after an applied genreMap stage; a `--baseline` snapshot TSV adds a diff report). Dry-run by default, `--apply` runs the stages behind per-stage confirmations (auto-proceeded on a non-TTY or under `--json`); each stage keeps its own dry-run/apply contract and log, and the one summary file (`<root>/ingest_summary.txt`, `--output` to name it, `-` to stream it to stdout) points into them; sequencing only, no new write verb |
-| Genre folder map | `--genreMap` | Restructure a flat Artist/Album library into Genre/Artist/Album, moving each album folder under its dominant genre tag (depth-aware classify, live genre-vocabulary gate, `Unfiltered/` staging-inbox semantics, `--only-genre` staged rollout, `--refile-mismatched`, `--allow-new-genre`); mv-only on one filesystem, destinations never overwritten, emptied sources pruned; the package's one folder-moving mode: dry-run by default, `--apply` performs, every move appended to a manifest TSV that `--revert` replays in reverse |
+| Genre folder map | `--genreMap` | Restructure a flat Artist/Album library into Genre/Artist/Album, moving each album folder under its dominant genre tag (depth-aware classify, live genre-vocabulary gate, `Unfiltered/` staging-inbox semantics, `--only-genre` staged rollout, `--refile-mismatched`, `--allow-new-genre`); mv-only on one filesystem, destinations never overwritten, emptied sources pruned; the package's one folder-moving mode: dry-run by default, `--apply` performs, every move appended to a manifest TSV written ahead of the rename (a pending intent row flushed and fsynced first, the completed row after; a move whose undo record cannot be made durable is refused) that `--revert` replays in reverse |
 
 ---
 
@@ -228,7 +228,10 @@ without `--output` refuses with exit 2.
   their dominant genre with `mv`-only semantics on one filesystem (a move is a
   rename, so tags and audio bytes are never read or rewritten by it), dry-run
   by default with `--apply` to perform, every move appended to a manifest TSV
-  that `--revert` replays in reverse. Every other mode writes no tags and no
+  written ahead of the rename (a pending intent row flushed and fsynced
+  before it, the completed row after; a move whose undo record cannot be
+  made durable is refused) that `--revert` replays in reverse. Every other
+  mode writes no tags and no
   audio: its only outputs are the reports and playlists it writes outside the
   library, cover art extracted by `--extractArt`, the `.lrc` sidecar files
   `--lyrics` writes beside audio files when applied (audio files themselves are

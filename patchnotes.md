@@ -1,5 +1,12 @@
 # lattice-music Patch Notes
 
+## v6.6.3 (2026-12-01)
+
+genreMap's undo record is now written before the move it describes (issue #16):
+
+- Every `--genreMap --apply` move appends a pending intent row to the manifest and flushes it to disk (fsync included) before anything moves, then appends the completed row after the move succeeds. The old order moved first and recorded second, so a disk-full or write-back failure at the wrong moment could leave a completed move with no undo record and an uncaught traceback. A manifest that cannot take a record now refuses the move outright: the tree is untouched, the refusal is counted, and the run exits 1 with a clean stderr line, so a completed move always has durable recovery information.
+- `--revert` resolves every interruption window from the two paths alone: a pending intent whose move never applied is skipped as unapplied (nothing undone, nothing overwritten), a completed-but-unrecorded move still restores from its intent alone, and rows whose source and destination both exist are never overwritten. A manifest written by any older version replays exactly as before.
+
 ## v6.6.2 (2026-12-01)
 
 Write-path hardening in the rating stripper and the FLAC-to-Opus converter, plus two workflow bugs in the ingest ritual and the lyrics fetcher (issues #17, #18, #20):
