@@ -1,4 +1,4 @@
-lattice 6.8.0 - filesystem-first music library toolkit
+lattice 6.8.1 - filesystem-first music library toolkit
 
 usage: lattice MODE [ROOT] [options]
        lattice help MODE    full help for one mode

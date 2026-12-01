@@ -1,5 +1,9 @@
 # lattice-music Patch Notes
 
+## v6.8.1 (2026-12-01)
+
+vir-tui floor raised to `>=2.6.0` on Brandon's word, so the hacker theme is a supported surface for every lattice user: `VIR_TUI_THEME=hacker` styles the CLI formatters and the curses TUI's glyphs natively through vir-tui (no lattice-side code or flag; the environment variable is vir-tui's own mechanism). Targeted `uv lock --upgrade-package vir-tui`; the suite is green against the resolved 2.6.0.
+
 ## 2026-12-01 (no version bump: sweep close-out)
 
 - roadmap.md: the scripts/ retirement line no longer names a version. The 6.7.0 deprecation decision was "one cycle, retirement after aliases/cron are migrated", so the retirement lands in whatever release follows that migration; v6.8.0 shipped as the performance and adoption release with scripts/ untouched.

@@ -31,7 +31,7 @@ wheels = [
 
 [[package]]
 name = "lattice-music"
-version = "6.7.0"
+version = "6.8.0"
 source = { editable = "." }
 dependencies = [
     { name = "mutagen" },
@@ -55,7 +55,7 @@ requires-dist = [
     { name = "mutagen", specifier = ">=1.46.0" },
     { name = "pyinstaller", marker = "extra == 'pyinstaller'", specifier = ">=6.0" },
     { name = "tqdm", specifier = ">=4.65.0" },
-    { name = "vir-tui", specifier = ">=2.5.4" },
+    { name = "vir-tui", specifier = ">=2.6.0" },
 ]
 provides-extras = ["pyinstaller"]
 
