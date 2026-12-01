@@ -19,6 +19,7 @@ from mutagen.apev2 import TEXT, APENoHeaderError, APEv2, APEValue
 
 from lattice import cli, tui
 from lattice.modes import replaygain as rg_mode
+from lattice.modes import transcode
 from lattice.tags import get_all_tags
 
 FIXTURES = Path(__file__).parent / "fixtures" / "library"
@@ -731,7 +732,14 @@ class FoldedScriptModeWiringTests(unittest.TestCase):
         self.assertEqual(m.call_args.kwargs.get("json_mode"), True)
 
     def test_flac2opus_json_summary_is_parseable(self):
-        rc, out = self._main(["--flac2opus", str(self.root), "--json", "--output", "-"])
+        # CI has no ffmpeg; the mode's exit-2 decoder refusal would fire
+        # before the summary. Stub the PATH check; a dry run never invokes it.
+        with mock.patch.object(
+            transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+        ):
+            rc, out = self._main(
+                ["--flac2opus", str(self.root), "--json", "--output", "-"]
+            )
         self.assertEqual(rc, 0)
         doc = json.loads(out[out.index("{") :])
         self.assertEqual(doc["mode"], "flac2opus")
