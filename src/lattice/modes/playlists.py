@@ -64,8 +64,9 @@ def _eval_node(node: ast.AST, names: dict):
     if isinstance(node, ast.Expression):
         return _eval_node(node.body, names)
     if isinstance(node, ast.BoolOp):
-        vals = [_eval_node(v, names) for v in node.values]
-        return all(vals) if isinstance(node.op, ast.And) else any(vals)
+        if isinstance(node.op, ast.And):
+            return all(_eval_node(v, names) for v in node.values)
+        return any(_eval_node(v, names) for v in node.values)
     if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
         return _UNARY_OPS[type(node.op)](_eval_node(node.operand, names))
     if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
@@ -293,7 +294,10 @@ def check_playlist(path: Path) -> tuple[bool, int, int, list[tuple[int, str]]]:
     entries = 0
     missing: list[tuple[int, str]] = []
     try:
-        with path.open(encoding="utf-8", errors="replace") as f:
+        # utf-8-sig: Windows players (foobar2000) write playlists with a BOM;
+        # strict utf-8 left it on line 1, so #EXTM3U failed header detection
+        # and the BOM'd line itself was reported as a missing track.
+        with path.open(encoding="utf-8-sig", errors="replace") as f:
             for line_no, raw in enumerate(f, 1):
                 line = raw.strip()
                 if not line:

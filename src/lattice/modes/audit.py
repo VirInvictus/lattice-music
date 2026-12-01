@@ -410,7 +410,7 @@ def run_duplicates(
         return 2
 
     roots = as_roots(root)
-    if not quiet:
+    if not quiet and not json_mode:
         print(f"Scanning for duplicates under: {', '.join(roots)}")
 
     total = count_audio_files(roots)
@@ -913,7 +913,7 @@ def run_health_score(
         return 2
 
     roots = as_roots(root)
-    if not quiet:
+    if not quiet and not json_mode:
         print(f"Scoring library health under: {', '.join(roots)}")
 
     total = count_audio_files(roots)
@@ -1066,7 +1066,7 @@ def run_tag_audit(
     roots = as_roots(root)
     issues: list[dict[str, str]] = []
 
-    if not quiet:
+    if not quiet and not json_mode:
         print(f"Auditing tags under: {', '.join(roots)}")
 
     total = count_audio_files(roots)
@@ -1194,7 +1194,7 @@ def run_bitrate_audit(
     roots = as_roots(root)
     issues: list[dict[str, str]] = []
 
-    if not quiet:
+    if not quiet and not json_mode:
         print(f"Auditing bitrates (< {min_kbps} kbps) under: {', '.join(roots)}")
 
     total = count_audio_files(roots)
@@ -1341,7 +1341,7 @@ def run_replaygain_audit(
         return 2
 
     roots = as_roots(root)
-    if not quiet:
+    if not quiet and not json_mode:
         print(f"Auditing ReplayGain under: {', '.join(roots)}")
 
     total = count_audio_files(roots)
@@ -1798,7 +1798,7 @@ def run_album_consistency(
     conversion), track-number gaps and duplicates, and year tags (missing,
     partial, or diverging across files -- the year read is TagBundle's)."""
     roots = as_roots(root)
-    if not quiet:
+    if not quiet and not json_mode:
         print(f"Auditing album consistency under: {', '.join(roots)}")
 
     total = count_audio_files(roots)
@@ -1975,7 +1975,7 @@ def run_health(
     and the lenses cannot drift. Every line points at the full-report mode;
     this mode always exits 0 (the audits are the gates, not the digest)."""
     roots = as_roots(root)
-    if not quiet:
+    if not quiet and not json_mode:
         ui.print_header(_title)
         print(f"Root: {', '.join(roots)}\n")
 

@@ -1,3 +1,4 @@
+import math
 import os
 import shutil
 import subprocess
@@ -107,8 +108,15 @@ def normalize_rating(val) -> float | None:
 
 
 def _looks_numeric(val) -> bool:
-    """Check if a value looks like a number (int or float)."""
-    return bool(val) and str(val).replace(".", "").isdigit()
+    """Check if a value looks like a nonnegative number (int or float).
+    Padded values (" 4 ") count; malformed strings ("1.2.3") do not, so a
+    broken rating candidate falls through to the next one instead of
+    aborting the fallback chain."""
+    try:
+        num = float(str(val).strip())
+    except ValueError, TypeError:
+        return False
+    return math.isfinite(num) and num >= 0
 
 
 def format_rating(rating: float | None) -> str:

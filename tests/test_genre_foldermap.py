@@ -11,6 +11,7 @@ from pathlib import Path
 # name. The lattice scan (scan_album_dirs) is not exercised here — its records
 # are faked — mirroring test_genre_tidy.py, which tests decision logic without
 # the scan.
+from lattice import cli
 from lattice.modes import foldermap as gf
 
 # The scanner yields rows with .path and .genre; only those two fields are read.
@@ -1082,6 +1083,27 @@ class CollisionReportingTests(unittest.TestCase):
             _moves, issues, _sources = gf.build_plan(recs, root, staging="Unfiltered")
             collisions = [m for m in issues if "COLLISION" in m]
             self.assertEqual(len(collisions), 1)
+
+
+class BlankRevertRefusalTests(unittest.TestCase):
+    """--revert used truthiness too: `--revert ''` fell through the dispatch
+    and ran the forward move. A blank manifest path now refuses before
+    anything moves."""
+
+    def test_blank_revert_refuses_and_runs_no_forward_move(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "lib"
+            _make_tree(root, {"Aesop Rock/Skelethon/01.mp3": "x"})
+            rc = cli.main(["--genreMap", str(root), "--revert", ""])
+            self.assertEqual(rc, 2)
+            self.assertTrue((root / "Aesop Rock" / "Skelethon" / "01.mp3").exists())
+
+    def test_whitespace_revert_refuses_too(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "lib"
+            _make_tree(root, {"A/01.mp3": "x"})
+            rc = cli.main(["--genreMap", str(root), "--revert", "   "])
+            self.assertEqual(rc, 2)
 
 
 if __name__ == "__main__":

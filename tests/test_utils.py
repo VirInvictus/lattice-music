@@ -120,6 +120,17 @@ class LooksNumericTests(unittest.TestCase):
         self.assertFalse(_looks_numeric("abc"))
         self.assertFalse(_looks_numeric("3stars"))
 
+    def test_padded_value_counts(self):
+        self.assertTrue(_looks_numeric(" 4 "))
+
+    def test_multi_dot_string_is_malformed_not_numeric(self):
+        self.assertFalse(_looks_numeric("1.2.3"))
+
+    def test_negative_and_nonfinite_are_not_ratings(self):
+        self.assertFalse(_looks_numeric("-1"))
+        self.assertFalse(_looks_numeric("inf"))
+        self.assertFalse(_looks_numeric("nan"))
+
 
 class ColorTests(unittest.TestCase):
     def test_plain_when_not_a_tty(self):

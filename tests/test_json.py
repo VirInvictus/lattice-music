@@ -357,5 +357,50 @@ class WriteSummaryTests(unittest.TestCase):
         self.assertEqual(doc["counts"]["files_with_ape"], 0)
 
 
+class JsonStdoutPurityTests(unittest.TestCase):
+    """--json with default stdout output (or --output -) is one parseable
+    document; the intro banners used to prefix stdout in seven modes and
+    broke json.loads for every pipeline consumer."""
+
+    MODES = (
+        "health",
+        "healthScore",
+        "auditTags",
+        "auditAlbums",
+        "auditBitrate",
+        "auditReplayGain",
+        "duplicates",
+    )
+
+    def _stdout(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(argv)
+        return rc, out.getvalue()
+
+    def test_each_audit_mode_stdout_is_pure_json(self):
+        for mode in self.MODES:
+            with self.subTest(mode=mode):
+                rc, out = self._stdout(["--" + mode, str(FIXTURES), "--json"])
+                self.assertEqual(rc, 0)
+                doc = json.loads(out)  # raises on banner pollution
+                self.assertIn("findings", doc)
+
+    def test_explicit_stdout_selector_is_pure_json_too(self):
+        rc, out = self._stdout(
+            ["--duplicates", str(FIXTURES), "--json", "--output", "-"]
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["mode"], "duplicates")
+
+    def test_no_findings_case_is_pure_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            empty = Path(td) / "empty"
+            empty.mkdir()
+            rc, out = self._stdout(["--auditTags", str(empty), "--json"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["findings"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

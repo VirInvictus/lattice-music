@@ -511,6 +511,132 @@ class ProgressPersistenceTests(unittest.TestCase):
             )
 
 
+class ResumeStaleCacheTests(unittest.TestCase):
+    """A resumed scan owns only the live tree: verdicts recorded for files
+    deleted since the interrupted run must not ride the resume (they used to
+    be tallied and flagged, forcing exit 1 on a clean tree), and a progress
+    file from a different root must not be reused (scan_id carries roots)."""
+
+    def test_flac_resume_drops_entries_for_deleted_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "01.flac"
+            p.write_bytes(b"")
+            out = Path(td) / "flac.txt"
+            scan_id = {"kind": "flac", "use_flac": True, "roots": sorted([td])}
+            integrity_mod._save_progress(
+                _progress_file(str(out)),
+                scan_id,
+                {
+                    str(p): {"tool": "flac", "tier": TIER_OK, "reason": "old"},
+                    str(Path(td) / "deleted.flac"): {
+                        "tool": "flac",
+                        "tier": TIER_CORRUPT,
+                        "reason": "gone",
+                    },
+                },
+            )
+            with (
+                mock.patch.object(integrity_mod, "has_tool", return_value=True),
+                mock.patch.object(integrity_mod, "_find_ffmpeg", return_value=None),
+                mock.patch.object(
+                    integrity_mod,
+                    "_flac_verdict",
+                    return_value=("flac", TIER_OK, "ok"),
+                ),
+            ):
+                rc = run_flac_mode([td], str(out), 1, "flac", resume=True, quiet=True)
+            self.assertEqual(rc, 0)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("OK: 1", report)
+            self.assertNotIn("deleted.flac", report)
+
+    def test_flac_resume_ignores_state_from_another_root(self):
+        with tempfile.TemporaryDirectory() as td1, tempfile.TemporaryDirectory() as td2:
+            live = Path(td2) / "01.flac"
+            live.write_bytes(b"")
+            out = Path(td2) / "flac.txt"
+            old_id = {"kind": "flac", "use_flac": True, "roots": sorted([td1])}
+            integrity_mod._save_progress(
+                _progress_file(str(out)),
+                old_id,
+                {
+                    str(Path(td1) / "01.flac"): {
+                        "tool": "flac",
+                        "tier": TIER_CORRUPT,
+                        "reason": "other lib",
+                    }
+                },
+            )
+            calls: list[str] = []
+
+            def verdict(path, use_flac=True, ffmpeg_path=None):
+                calls.append(path)
+                return ("flac", TIER_OK, "ok")
+
+            with (
+                mock.patch.object(integrity_mod, "has_tool", return_value=True),
+                mock.patch.object(integrity_mod, "_find_ffmpeg", return_value=None),
+                mock.patch.object(integrity_mod, "_flac_verdict", side_effect=verdict),
+            ):
+                rc = run_flac_mode([td2], str(out), 1, "flac", resume=True, quiet=True)
+            self.assertEqual(rc, 0)
+            # The live file was re-verified (foreign state not reused) and
+            # the other library's corrupt verdict is gone from the report.
+            self.assertEqual(
+                [c for c in calls if c.endswith("01.flac") and td2 in c], [str(live)]
+            )
+            self.assertNotIn("CORRUPT", out.read_text(encoding="utf-8"))
+
+    def test_mp3_resume_drops_entries_for_deleted_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "01.mp3"
+            p.write_bytes(b"")
+            out = Path(td) / "mp3.txt"
+            scan_id = {"kind": ".mp3", "ffmpeg": "/fake/ffmpeg", "roots": sorted([td])}
+            integrity_mod._save_progress(
+                _progress_file(str(out)),
+                scan_id,
+                {
+                    str(p): {"tier": TIER_OK, "path": str(p)},
+                    str(Path(td) / "deleted.mp3"): {
+                        "tier": TIER_CORRUPT,
+                        "path": str(Path(td) / "deleted.mp3"),
+                        "reason": "gone",
+                    },
+                },
+            )
+            with (
+                mock.patch.object(
+                    integrity_mod, "_find_ffmpeg", return_value="/fake/ffmpeg"
+                ),
+                mock.patch.object(
+                    integrity_mod, "_ffmpeg_decode_check", return_value=(0, "")
+                ),
+                mock.patch.object(
+                    integrity_mod,
+                    "_scan_one_file",
+                    side_effect=lambda path, ffmpeg_path, *, enrich=False: {
+                        "path": path,
+                        "tool": "ffmpeg",
+                        "tier": TIER_OK,
+                        "reason": "",
+                    },
+                ),
+            ):
+                rc = run_mp3_mode(
+                    [td],
+                    str(out),
+                    1,
+                    None,
+                    only_errors=True,
+                    verbose=False,
+                    quiet=True,
+                    resume=True,
+                )
+            self.assertEqual(rc, 0)
+            self.assertNotIn("deleted.mp3", out.read_text(encoding="utf-8"))
+
+
 class FlacToolHonestyTests(unittest.TestCase):
     """--prefer ffmpeg that cannot be honored warns instead of silently
     switching decoders, and an explicit --ffmpeg path is actually used (it
@@ -582,7 +708,7 @@ class FlacToolHonestyTests(unittest.TestCase):
             files = self._tree(td, names=("A",))
             out = Path(td) / "flac_errors.txt"
             pfile = Path(str(out) + ".progress.json")
-            scan_id = {"kind": "flac", "use_flac": True}
+            scan_id = {"kind": "flac", "use_flac": True, "roots": sorted([td])}
             pfile.parent.mkdir(parents=True, exist_ok=True)
             integrity_mod._save_progress(
                 pfile, scan_id, {str(files[0]): {"tool": "flac"}}

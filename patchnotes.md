@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.6.1 (2026-12-01)
+
+Machine-surface purity, selector hardening, four parser edge cases, and resume correctness (issues #15, #19, #21, #22):
+
+- `--json` is now one parseable document on stdout in all seven report modes (`--health`, `--healthScore`, `--auditTags`, `--auditAlbums`, `--auditBitrate`, `--auditReplayGain`, `--duplicates`), with the default output and with `--output -`: the human intro banners used to prefix stdout and break every pipeline consumer. In JSON mode the banners are suppressed; text mode prints them as before and `--quiet` behaves unchanged.
+- `--resume` (FLAC/MP3) is scoped to the roots it recorded and drops stale entries: verdicts recorded for files deleted since the interrupted run no longer ride the resume into the report (they used to be tallied and flagged, forcing exit 1 on a clean tree), and a progress file reused against a different `--root` is discarded instead of mixing two libraries' verdicts. Progress files written before 6.6.1 carry no roots, so a `--resume` across the upgrade re-verifies from scratch, which is the safe reading.
+- Four parsing fixes: `--where` and `--playlist` rules short-circuit boolean operators, so `duration > 0 and bitrate / duration > 1` no longer raises ZeroDivisionError on every zero-duration track; UTF-8-BOM playlists (foobar2000 on Windows) parse their `#EXTM3U` header instead of reporting a phantom missing track; snapshot TSV round-trips survive paths and genres containing literal `\n`, `\t`, or `\\` (the unescape chain used to corrupt them into real newlines and tabs); and a malformed rating candidate such as `1.2.3` falls through to the next valid key instead of aborting the fallback chain, while whitespace-padded values like ` 4 ` now decode.
+- A blank `--where` or blank `--revert` refuses with exit 2 before anything is planned: option presence is checked, not truthiness, so a lost shell variable can no longer widen a scoped genreMap run to match-all or turn a `--revert` into a forward move. Standalone playlist rules keep their intentional blank-means-match-all behavior.
+
 ## 2026-11-24 (no version bump: the docs pass)
 
 Documentation-only pass; the package is unchanged at 6.6.0:

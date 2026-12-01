@@ -273,11 +273,17 @@ def run_flac_mode(
         )
         return 2
     pfile = None if out_path == STDOUT_REPORT else _progress_file(out_path)
-    scan_id = {"kind": "flac", "use_flac": use_flac}
+    scan_id = {"kind": "flac", "use_flac": use_flac, "roots": sorted(roots)}
     state: dict[str, dict] = {}
     cached: dict[str, dict] = {}
     if resume:
-        cached = _load_progress(pfile, scan_id) or {}
+        # A deleted file's stale verdict must not ride the resume into the
+        # report: it would be tallied and flagged against a path that no
+        # longer exists, forcing exit 1 on a clean tree.
+        live = {str(p) for p in flacs}
+        cached = {
+            k: v for k, v in (_load_progress(pfile, scan_id) or {}).items() if k in live
+        }
         # The resumed run owns the whole state file: every flush (and the
         # interrupt save) rewrites it with `state`, so the reused verdicts
         # ride inside it or the first flush erases them.
@@ -595,11 +601,16 @@ def _run_decode_scan(
         )
         return 2
     pfile = None if out_path == STDOUT_REPORT else _progress_file(out_path)
-    scan_id = {"kind": ext, "ffmpeg": ffmpeg_path}
+    scan_id = {"kind": ext, "ffmpeg": ffmpeg_path, "roots": sorted(roots)}
     state: dict[str, dict] = {}
     cached: dict[str, dict] = {}
     if resume:
-        cached = _load_progress(pfile, scan_id) or {}
+        # Same stale-entry rule as the FLAC mode: a deleted file's verdict
+        # must not ride the resume into the report.
+        live = {str(p) for p in targets}
+        cached = {
+            k: v for k, v in (_load_progress(pfile, scan_id) or {}).items() if k in live
+        }
         # The resumed run owns the whole state file: every flush (and the
         # interrupt save) rewrites it with `state`, so the reused verdicts
         # ride inside it or the first flush erases them.

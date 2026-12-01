@@ -199,6 +199,14 @@ class BestRatingTests(unittest.TestCase):
     def test_empty_list_value_does_not_raise(self):
         self.assertIsNone(_best_rating([("rating", [])]))
 
+    def test_malformed_numeric_falls_through_to_next_candidate(self):
+        # "1.2.3" looks numeric but decodes to nothing; the fallback used to
+        # abort there instead of reaching the lower-ranked valid key.
+        self.assertEqual(_best_rating([("rating", "1.2.3"), ("score", "4")]), 4.0)
+
+    def test_padded_numeric_value_decodes(self):
+        self.assertEqual(_best_rating([("rating", " 4 ")]), 4.0)
+
     def test_fmps_scale_still_applies(self):
         self.assertEqual(_best_rating([("fmps_rating", "0.8")]), 4.0)
 

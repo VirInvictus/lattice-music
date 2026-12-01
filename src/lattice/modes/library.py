@@ -454,8 +454,14 @@ def _escape_tsv(value: str) -> str:
     return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
 
 
+# Single pass, reverse of _escape_tsv's order: the old .replace() chain hit
+# an escaped backslash's second half and turned "Rock\\nRoll" into a literal
+# newline mid-string.
+_TSV_UNESCAPES = {"\\": "\\", "t": "\t", "n": "\n"}
+
+
 def _unescape_tsv(value: str) -> str:
-    return value.replace("\\t", "\t").replace("\\n", "\n").replace("\\\\", "\\")
+    return re.sub(r"\\([\\tn])", lambda m: _TSV_UNESCAPES[m.group(1)], value)
 
 
 def _snapshot_rows(roots: list[str], pbar) -> dict[str, dict]:

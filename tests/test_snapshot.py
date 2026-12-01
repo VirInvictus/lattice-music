@@ -157,5 +157,24 @@ class DiffTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
+class TsvEscapeRoundTripTests(unittest.TestCase):
+    """Literal backslash sequences must survive the TSV round-trip: the old
+    chained .replace() unescaped its own escaping, so a path carrying a
+    literal backslash-n came back as a real newline and corrupted diffs."""
+
+    def test_round_trip_with_literal_escape_sequences(self):
+        for s in ("Rock\\nRoll", "a\\tb", "back\\\\slash", "mix\\n\\\\t\\end", "plain"):
+            self.assertEqual(
+                library_mod._unescape_tsv(library_mod._escape_tsv(s)), s, repr(s)
+            )
+
+    def test_real_newlines_and_tabs_still_escape(self):
+        s = "a\nb\tc\\d"
+        escaped = library_mod._escape_tsv(s)
+        self.assertNotIn("\n", escaped)
+        self.assertNotIn("\t", escaped)
+        self.assertEqual(library_mod._unescape_tsv(escaped), s)
+
+
 if __name__ == "__main__":
     unittest.main()

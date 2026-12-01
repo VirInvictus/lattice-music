@@ -286,5 +286,43 @@ class AuditProgressTests(unittest.TestCase):
             self.assertEqual(bar.updates, 1)
 
 
+class BlankWhereRefusalTests(unittest.TestCase):
+    """--where used truthiness for presence, so a lost shell variable
+    (`--where "$FILTER"` with FILTER empty) silently widened a scoped
+    maintenance run to match-all. Presence is checked instead, and a blank
+    rule refuses before anything is planned."""
+
+    def _tree(self, root: Path) -> list[str]:
+        (root / "Artist" / "Album").mkdir(parents=True, exist_ok=True)
+        (root / "Artist" / "Album" / "01.mp3").write_bytes(b"")
+        return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+
+    def test_blank_where_refuses_genremap_and_touches_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "lib"
+            self._tree(root)
+            rc = cli.main(
+                ["--genreMap", str(root), "--allow-new-genre", "--apply", "--where", ""]
+            )
+            self.assertEqual(rc, 2)
+            self.assertEqual(self._tree(root), ["Artist/Album/01.mp3"])
+
+    def test_whitespace_where_refuses_too(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "lib"
+            self._tree(root)
+            rc = cli.main(
+                [
+                    "--genreMap",
+                    str(root),
+                    "--allow-new-genre",
+                    "--apply",
+                    "--where",
+                    "   ",
+                ]
+            )
+            self.assertEqual(rc, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

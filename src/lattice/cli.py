@@ -328,13 +328,22 @@ def main(argv: list[str] | None = None) -> int:
         # that never reads tags (or whose targeting is not tag-based) is a
         # caller mistake, refused rather than silently ignored.
         where_pred = None
-        if args.where:
+        if args.where is not None:
             chosen = [dest for dest in _WHERE_MODES if getattr(args, dest)]
             if not chosen:
                 print(
                     "error: --where does not scope this mode (it never reads "
                     "the tags the rule evaluates, or its targeting is not "
                     "tag-based)",
+                    file=sys.stderr,
+                )
+                return 2
+            if not args.where.strip():
+                # Presence, not truthiness: a lost shell variable must not
+                # silently widen a scoped maintenance run to match-all.
+                print(
+                    "error: blank --where rule (omit --where for an "
+                    "unrestricted selection)",
                     file=sys.stderr,
                 )
                 return 2
@@ -715,7 +724,12 @@ def main(argv: list[str] | None = None) -> int:
         # root and apply retags under it, so both are one-root modes.
         # --genreMap's --revert path is exempt: it reads a manifest, not a
         # tree, and the script shape never took a directory for it.
-        if args.genre_map and args.revert:
+        if args.genre_map and args.revert is not None:
+            if not args.revert.strip():
+                # Same presence rule as --where: a blank --revert must not
+                # fall through and run the forward move.
+                print("error: blank --revert manifest path", file=sys.stderr)
+                return 2
             return revert_genremap(
                 Path(args.revert).resolve(),
                 dry_run=args.dry_run or not args.apply,

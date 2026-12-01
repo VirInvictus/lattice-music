@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.6.0  
+**Version:** 6.6.1  
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT
@@ -95,7 +95,9 @@ scopes the library exports, `--stats`, and the tag-reading audits, and targets
 `--genreTidy-build`/`--genreTidy-apply`/`--genreMap`/`--replayGain`
 album-granularly: a rule matching any track of an album selects the whole
 album, and no write mode ever acts on a partial album. Modes that never read
-tags refuse `--where` with exit 2 rather than ignore it. `--root` is repeatable: several
+tags refuse `--where` with exit 2 rather than ignore it, and a blank
+`--where` refuses too (option presence, not truthiness: an empty argument is
+a caller mistake, not an unrestricted selection). `--root` is repeatable: several
 libraries scan together in one pass and results aggregate across them (a
 repeated path is de-duped). An optional `library_roots` array in the config
 supplies default roots; the first-run prompt persists only the single
@@ -172,7 +174,8 @@ grouped by severity or category with headers and relative paths; designed
 for human reading. `--json` swaps the report for a machine-readable JSON
 document (the uniform envelope `{mode, root, findings, payload}` for stats
 and the tag-reading audits; a run summary with counts and the
-`dry_run`/committed flag for the write modes).
+`dry_run`/committed flag for the write modes). In JSON mode stdout carries
+nothing but the document: the human intro banners print in text mode only.
 `--fail-on-findings` makes an audit exit 1 when it has findings (the default
 stays 0) so a cron/CI job can gate on a clean report; refusals stay exit 2
 and an interrupt stays 130.
@@ -198,8 +201,10 @@ nor ffmpeg for FLAC) exits `2` instead of reporting unverified files as OK.
 The FLAC and MP3 integrity scans support `--resume`: each run persists its
 verdicts to a transient `<output>.progress.json` beside the report, an
 interrupted run leaves that state behind, and a resumed run reuses recorded
-verdicts (only when the verification tool is unchanged) and scans only the
-remainder, still producing the full report. A completed scan deletes the state. A stdout report (the default)
+verdicts (only when the verification tool and roots are unchanged) and scans
+only the remainder, still producing the full report. Verdicts recorded for
+files that no longer exist do not ride the resume into the report. A
+completed scan deletes the state. A stdout report (the default)
 anchors no state file, so a stdout run persists nothing and `--resume`
 without `--output` refuses with exit 2.
 

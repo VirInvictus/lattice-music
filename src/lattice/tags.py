@@ -77,7 +77,9 @@ def _best_rating(candidates) -> float | None:
     that the surviving candidates are ranked instead of first-wins."""
     for key, val in sorted(candidates, key=lambda c: _rating_rank(c[0])):
         if _looks_numeric(val):
-            return _tag_rating(key, val)
+            r = _tag_rating(key, val)
+            if r is not None:
+                return r
     return None
 
 

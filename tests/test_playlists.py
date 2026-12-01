@@ -1,3 +1,5 @@
+import contextlib
+import io
 import tempfile
 import unittest
 from collections import namedtuple
@@ -187,6 +189,19 @@ class CheckPlaylistTests(unittest.TestCase):
             self.assertTrue(has_header)
             self.assertEqual((entries, missing), (0, 0))
 
+    def test_utf8_bom_playlist_parses(self):
+        # foobar2000 on Windows writes .m3u8 with a BOM; utf-8-sig strips it
+        # so the header detects and the BOM'd line is not a phantom track.
+        with tempfile.TemporaryDirectory() as td:
+            track = Path(td) / "01.flac"
+            track.write_bytes(b"")
+            pl = Path(td) / "bom.m3u8"
+            pl.write_bytes(b"\xef\xbb\xbf#EXTM3U\n" + str(track).encode() + b"\n")
+            has_header, entries, missing, rows = check_playlist(pl)
+            self.assertTrue(has_header)
+            self.assertEqual((entries, missing), (1, 0))
+            self.assertEqual(rows, [])
+
 
 class RunCheckPlaylistsTests(unittest.TestCase):
     def test_report_and_verbose(self):
@@ -221,6 +236,28 @@ class RunCheckPlaylistsTests(unittest.TestCase):
             rc = run_check_playlists([td], str(out), quiet=True)
             self.assertEqual(rc, 0)
             self.assertIn("No .m3u", out.read_text(encoding="utf-8"))
+
+
+class BoolOpShortCircuitTests(unittest.TestCase):
+    """Guarded rules must short-circuit: _eval_node used to evaluate every
+    BoolOp operand eagerly, so `duration > 0 and bitrate / duration > 1`
+    raised ZeroDivisionError (one stderr line per zero-duration track)."""
+
+    def test_and_short_circuits_on_zero_duration(self):
+        t = tag(duration_s=0.0, bitrate_kbps=320)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertFalse(
+                _evaluate_rule("duration > 0 and bitrate / duration > 1", t, {})
+            )
+        self.assertEqual(err.getvalue(), "")
+
+    def test_or_short_circuits_on_first_truthy_operand(self):
+        t = tag(duration_s=5.0, bitrate_kbps=320)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertTrue(_evaluate_rule("duration > 1 or bitrate / 0 > 1", t, {}))
+        self.assertEqual(err.getvalue(), "")
 
 
 if __name__ == "__main__":
