@@ -96,6 +96,7 @@ from mutagen.id3 import (
     ParseID3v1,
 )
 from mutagen.mp3 import MP3
+from vir_tui import confirm
 from vir_tui import core as ui
 
 from lattice.utils import json_summary
@@ -801,10 +802,10 @@ def run_apestrip(
         # prompt on stdout would corrupt the summary).
         if not assume_yes and not json_mode and sys.stdin.isatty():
             try:
-                ans = input("\nStrip these APEv2 tags? [y/N] ").strip().lower()
+                proceed = confirm("\nStrip these APEv2 tags?", danger=True)
             except EOFError:
-                ans = ""
-            if ans not in ("y", "yes"):
+                proceed = False
+            if not proceed:
                 log("Aborted by user; no files modified.")
                 return 0
 

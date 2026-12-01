@@ -38,6 +38,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
+from vir_tui import confirm
 from vir_tui import core as ui
 
 from lattice.config import VERSION
@@ -316,10 +317,10 @@ def run_lyrics(
         # ask_yn gate; a non-TTY run proceeds so pipelines keep working.
         if not assume_yes and sys.stdin.isatty():
             try:
-                ans = input("\nWrite these .lrc sidecars? [y/N] ").strip().lower()
+                proceed = confirm("\nWrite these .lrc sidecars?", danger=True)
             except EOFError:
-                ans = ""
-            if ans not in ("y", "yes"):
+                proceed = False
+            if not proceed:
                 log("Aborted by user; no files modified.")
                 return 0
 

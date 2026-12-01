@@ -32,10 +32,12 @@ def in_session() -> bool:
 
 
 def _use_color() -> bool:
-    """ANSI color only for an interactive terminal: never in the TUI, never when
-    piped or redirected (so reports/pipes stay clean), never when NO_COLOR is
-    set. Evaluated per call because the TUI swaps stdout at runtime."""
-    return not in_session() and "NO_COLOR" not in os.environ and sys.stdout.isatty()
+    """One color policy across the workspace: vir_tui.core's gate (NO_COLOR
+    truthiness per no-color.org, TTY, live-curses awareness). Delegating
+    keeps lattice's output identical to every other consumer's, so the
+    VIR_TUI_THEME presets behave the same everywhere the installed vir-tui
+    ships them."""
+    return vir_tui.core._use_color()
 
 
 def color(text: str, code: str) -> str:
@@ -224,6 +226,19 @@ def iter_audio_dirs(root):
         for dirpath, dirs, files in os.walk(r):
             dirs[:] = [d for d in dirs if not d.startswith(".")]
             yield r, dirpath, dirs, files
+
+
+def collect_audio_dirs(root) -> list[tuple[str, str, list[str]]]:
+    """One walk collecting (root, dirpath, sorted_audio_files) for every
+    directory carrying audio, so a caller that needs a file total before the
+    work (a progress bar) can build it from the same walk instead of walking
+    the tree twice."""
+    collected: list[tuple[str, str, list[str]]] = []
+    for r, dirpath, _dirs, files in iter_audio_dirs(root):
+        audio = sorted(f for f in files if is_audio(f))
+        if audio:
+            collected.append((r, dirpath, audio))
+    return collected
 
 
 def relpath_under(path: str, root) -> str:

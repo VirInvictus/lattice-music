@@ -20,7 +20,7 @@ from lattice.cli import main
 from lattice.modes import library as library_mod
 from lattice.modes.library import write_export_db
 from lattice.modes.playlists import compile_where
-from lattice.tags import TagBundle
+from lattice.tags import ReplayGainStatus, TagBundle
 
 
 def _rows(db_path, sql):
@@ -29,6 +29,16 @@ def _rows(db_path, sql):
         return list(conn.execute(sql))
     finally:
         conn.close()
+
+
+def _scan_returns(fake_tags):
+    """Wrap a per-path TagBundle factory into the combined-reader shape the
+    scan consumes: (tags, ReplayGain flags, gain values)."""
+
+    def scan(path):
+        return (fake_tags(path), ReplayGainStatus(), (None, None))
+
+    return scan
 
 
 class _TreeCase(unittest.TestCase):
@@ -103,7 +113,11 @@ class HierarchyTests(_TreeCase):
                 year=2000,
             )
 
-        with mock.patch.object(library_mod, "get_all_tags", side_effect=fake_tags):
+        with mock.patch.object(
+            library_mod,
+            "read_tags_and_replaygain",
+            side_effect=_scan_returns(fake_tags),
+        ):
             rc, db = self._export()
         self.assertEqual(rc, 0)
         self.assertEqual(
@@ -156,7 +170,11 @@ class HierarchyTests(_TreeCase):
         copy = Path(self.td) / "Artist One" / "Album One Copy"
         copy.mkdir()
         (copy / "01 - Extra.flac").write_bytes(b"dd")
-        with mock.patch.object(library_mod, "get_all_tags", side_effect=fake_tags):
+        with mock.patch.object(
+            library_mod,
+            "read_tags_and_replaygain",
+            side_effect=_scan_returns(fake_tags),
+        ):
             rc, db = self._export()
         self.assertEqual(rc, 0)
         self.assertEqual(_rows(db, "SELECT count(*) FROM albums"), [(1,)])
@@ -177,7 +195,11 @@ class HierarchyTests(_TreeCase):
         def fake_tags(filepath):
             return TagBundle(genre="Metal" if "Album One" in filepath else "Jazz")
 
-        with mock.patch.object(library_mod, "get_all_tags", side_effect=fake_tags):
+        with mock.patch.object(
+            library_mod,
+            "read_tags_and_replaygain",
+            side_effect=_scan_returns(fake_tags),
+        ):
             rc, db = self._export(where=compile_where("genre == 'Jazz'"))
         self.assertEqual(rc, 0)
         self.assertEqual(_rows(db, "SELECT name FROM albums"), [("Album Two",)])
@@ -207,11 +229,18 @@ class RebuildTests(_TreeCase):
 
     def test_rg_values_and_art_flag_land(self):
         # Direct call (not _export): the helper's art patch would shadow this
-        # test's True stub.
+        # test's True stub. The gains ride the scan's single open now, so the
+        # stub wraps the real combined reader and overrides the values.
         db = os.path.join(self.td, "lib.db")
+        real_scan = library_mod.read_tags_and_replaygain
+
+        def with_gains(path):
+            t, rg, _v = real_scan(path)
+            return (t, rg, (7.5, 8.5))
+
         with (
             mock.patch.object(
-                library_mod, "read_replaygain_values", return_value=(7.5, 8.5)
+                library_mod, "read_tags_and_replaygain", side_effect=with_gains
             ),
             mock.patch.object(library_mod, "_has_embedded_art", return_value=True),
         ):

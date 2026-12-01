@@ -15,7 +15,7 @@ from lattice.modes.library import (
     diff_snapshot,
     write_snapshot,
 )
-from lattice.tags import TagBundle
+from lattice.tags import ReplayGainStatus, TagBundle
 
 FIXTURE = Path(__file__).parent / "fixtures" / "library"
 FLAC_SRC = FIXTURE / "Aphex Twin" / "Selected Ambient Works" / "01 - Xtal.flac"
@@ -111,14 +111,16 @@ class DiffTests(unittest.TestCase):
                 genre="Metal",
                 year=1985,
             )
-            real = library_mod.get_all_tags
+            real = library_mod.read_tags_and_replaygain
 
             def fake(path):
                 if path.endswith("01.flac"):
-                    return retagged
+                    return (retagged, ReplayGainStatus(), (None, None))
                 return real(path)
 
-            with mock.patch.object(library_mod, "get_all_tags", side_effect=fake):
+            with mock.patch.object(
+                library_mod, "read_tags_and_replaygain", side_effect=fake
+            ):
                 _rc, report = self._diff(td, snap)
             self.assertIn("RETAGGED (1)", report)
             self.assertIn("genre (none) -> Metal", report)
@@ -133,14 +135,16 @@ class DiffTests(unittest.TestCase):
             snap = self._snap(td)
             (album / "01.flac").write_bytes(b"a" * 40)  # resized AND retagged
             retagged = TagBundle(title="t", trackno=1, genre="Metal", year=1985)
-            real = library_mod.get_all_tags
+            real = library_mod.read_tags_and_replaygain
 
             def fake(path):
                 if path.endswith("01.flac"):
-                    return retagged
+                    return (retagged, ReplayGainStatus(), (None, None))
                 return real(path)
 
-            with mock.patch.object(library_mod, "get_all_tags", side_effect=fake):
+            with mock.patch.object(
+                library_mod, "read_tags_and_replaygain", side_effect=fake
+            ):
                 _rc, report = self._diff(td, snap)
             self.assertIn("RETAGGED (1)", report)
             self.assertIn("genre (none) -> Metal", report)

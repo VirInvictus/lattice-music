@@ -56,6 +56,7 @@ from mutagen.id3 import ID3, ID3NoHeaderError
 from mutagen.mp4 import MP4
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
+from vir_tui import confirm
 from vir_tui import core as ui
 
 from lattice.tags import (
@@ -405,10 +406,10 @@ def run_stripratings(
         # prompt on stdout would corrupt the summary).
         if not assume_yes and not json_mode and sys.stdin.isatty():
             try:
-                ans = input("\nStrip these rating tags? [y/N] ").strip().lower()
+                proceed = confirm("\nStrip these rating tags?", danger=True)
             except EOFError:
-                ans = ""
-            if ans not in ("y", "yes"):
+                proceed = False
+            if not proceed:
                 log("Aborted by user; no files modified.")
                 return 0
 
@@ -642,16 +643,13 @@ def run_rerate(
 
         if not assume_yes and not json_mode and sys.stdin.isatty():
             try:
-                ans = (
-                    input(
-                        f"\nRewrite the POPM bytes in {len(worklist)} file(s)? [y/N] "
-                    )
-                    .strip()
-                    .lower()
+                proceed = confirm(
+                    f"\nRewrite the POPM bytes in {len(worklist)} file(s)?",
+                    danger=True,
                 )
             except EOFError:
-                ans = ""
-            if ans not in ("y", "yes"):
+                proceed = False
+            if not proceed:
                 log("Aborted by user; no files modified.")
                 return 0
 

@@ -4,6 +4,11 @@ from typing import NamedTuple
 
 from lattice.utils import _looks_numeric, normalize_rating
 
+# Sentinel for the single-open seam: "no container handed in, open one
+# yourself". Distinct from None, which means "an open was attempted and
+# produced nothing" so the combined reader never re-opens a failed file.
+_UNOPENED = object()
+
 
 class TagBundle(NamedTuple):
     """All metadata we care about, extracted once per file."""
@@ -150,20 +155,42 @@ def _rg_flags(keys) -> tuple[bool, bool]:
     return has_track, has_album
 
 
-def read_replaygain(file_path: str) -> ReplayGainStatus:
+def read_replaygain(file_path: str, *, _audio=_UNOPENED) -> ReplayGainStatus:
     """Report ReplayGain coverage for a file in a single open. An unreadable or
-    untagged file reports no gain, so it surfaces as missing in the audit."""
+    untagged file reports no gain, so it surfaces as missing in the audit.
+    The private ``_audio`` seam takes an already-open container (the
+    snapshot/export single-open path)."""
     if not HAVE_MUTAGEN_BASE:
         return ReplayGainStatus()
     try:
-        audio = MutagenFile(file_path)
-        tags = getattr(audio, "tags", None) if audio is not None else None
+        if _audio is _UNOPENED:
+            _audio = MutagenFile(file_path)
+        tags = getattr(_audio, "tags", None) if _audio is not None else None
         if not tags:
             return ReplayGainStatus()
         has_track, has_album = _rg_flags(tags.keys())
         return ReplayGainStatus(has_track, has_album)
     except Exception:
         return ReplayGainStatus()
+
+
+def read_tags_and_replaygain(
+    file_path: str,
+) -> tuple[TagBundle, ReplayGainStatus, tuple[float | None, float | None]]:
+    """One MutagenFile open feeding the TagBundle, the ReplayGain coverage
+    flags, and the gain values: the snapshot/export paths used to open every
+    file twice (once for the tags, once for the gains), doubling the disk
+    opens and the mutagen parsing on the walks that touch every file."""
+    if not HAVE_MUTAGEN_BASE:
+        return (TagBundle(), ReplayGainStatus(), (None, None))
+    try:
+        audio = MutagenFile(file_path)
+    except Exception:
+        audio = None
+    tags = get_all_tags(file_path, _audio=audio)
+    rg = read_replaygain(file_path, _audio=audio)
+    track, album, _conv = _rg_values_from_audio(audio)
+    return (tags, rg, (track, album))
 
 
 def read_replaygain_values(file_path: str) -> tuple[float | None, float | None]:
@@ -177,23 +204,11 @@ def read_replaygain_values(file_path: str) -> tuple[float | None, float | None]:
     return (track, album)
 
 
-def read_replaygain_values_with_convention(
-    file_path: str,
+def _rg_values_from_audio(
+    audio,
 ) -> tuple[float | None, float | None, str | None]:
-    """(track_gain_db, album_gain_db, convention) with the write convention
-    the stored keys imply: ``"r128"`` when the gains live in Opus R128 keys
-    (Q7.8 integers, referenced to the R128 -23 LUFS baseline), ``"rg"``
-    when they live in standard replaygain_* dB keys (referenced to the
-    write target), and None when the file carries no readable gains. The
-    convention is the reference the stored number was computed against --
-    verifying an R128 gain against anything other than -23 LUFS reports a
-    constant offset that is the convention, not a miswrite."""
-    if not HAVE_MUTAGEN_BASE:
-        return (None, None, None)
-    try:
-        audio = MutagenFile(file_path)
-    except Exception:
-        return (None, None, None)
+    """The value half of the ReplayGain readers, from an already-open
+    container (the single-open seam's extraction core)."""
     tags = getattr(audio, "tags", None) if audio is not None else None
     if not tags:
         return (None, None, None)
@@ -236,6 +251,26 @@ def read_replaygain_values_with_convention(
             album_conv = "r128" if kl.endswith("r128_album_gain") else "rg"
     convention = track_conv or album_conv
     return (track, album, convention)
+
+
+def read_replaygain_values_with_convention(
+    file_path: str,
+) -> tuple[float | None, float | None, str | None]:
+    """(track_gain_db, album_gain_db, convention) with the write convention
+    the stored keys imply: ``"r128"`` when the gains live in Opus R128 keys
+    (Q7.8 integers, referenced to the R128 -23 LUFS baseline), ``"rg"``
+    when they live in standard replaygain_* dB keys (referenced to the
+    write target), and None when the file carries no readable gains. The
+    convention is the reference the stored number was computed against --
+    verifying an R128 gain against anything other than -23 LUFS reports a
+    constant offset that is the convention, not a miswrite."""
+    if not HAVE_MUTAGEN_BASE:
+        return (None, None, None)
+    try:
+        audio = MutagenFile(file_path)
+    except Exception:
+        return (None, None, None)
+    return _rg_values_from_audio(audio)
 
 
 # --- Mutagen imports ---
@@ -358,8 +393,10 @@ def _year_from_tags(tags) -> int | None:
     return None
 
 
-def get_all_tags(file_path: str) -> TagBundle:
-    """Extract all metadata in a single file open."""
+def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
+    """Extract all metadata in a single file open. The private ``_audio``
+    seam hands in an already-open container (the snapshot/export single-open
+    path); the sentinel default keeps the public behavior identical."""
     if not HAVE_MUTAGEN_BASE:
         return TagBundle()
 
@@ -373,7 +410,9 @@ def get_all_tags(file_path: str) -> TagBundle:
     bitrate_kbps: int | None = None
 
     try:
-        audio = MutagenFile(file_path)
+        if _audio is _UNOPENED:
+            _audio = MutagenFile(file_path)
+        audio = _audio
         if not audio:
             return TagBundle()
 

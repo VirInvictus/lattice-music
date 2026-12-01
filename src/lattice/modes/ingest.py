@@ -38,6 +38,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from vir_tui import confirm
 from vir_tui import core as ui
 
 from lattice.modes.apestrip import run_apestrip
@@ -55,10 +56,9 @@ def _confirm(stage: str) -> bool:
     if not sys.stdin.isatty():
         return True
     try:
-        ans = input(f"Proceed with the {stage} stage? [y/N] ").strip().lower()
+        return confirm(f"Proceed with the {stage} stage?")
     except EOFError:
         return False
-    return ans in ("y", "yes")
 
 
 def run_ingest(

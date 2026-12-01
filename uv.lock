@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -31,7 +31,7 @@ wheels = [
 
 [[package]]
 name = "lattice-music"
-version = "5.7.0"
+version = "6.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "mutagen" },
@@ -55,7 +55,7 @@ requires-dist = [
     { name = "mutagen", specifier = ">=1.46.0" },
     { name = "pyinstaller", marker = "extra == 'pyinstaller'", specifier = ">=6.0" },
     { name = "tqdm", specifier = ">=4.65.0" },
-    { name = "vir-tui", specifier = ">=2.5.0" },
+    { name = "vir-tui", specifier = ">=2.5.4" },
 ]
 provides-extras = ["pyinstaller"]
 
@@ -235,9 +235,9 @@ wheels = [
 
 [[package]]
 name = "vir-tui"
-version = "2.5.0"
+version = "2.6.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/fb/c3/695185c3b9632dca1b64bc629ce1260c549d3b2c9c6f0a675e3a150d6334/vir_tui-2.5.0.tar.gz", hash = "sha256:4e40e62d73c8419f20641931a29ed3f7921a755fdfdb56db3acc53e28c98d787", size = 56509, upload-time = "2026-09-14T23:36:43.425Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/53/4ffb0478768dd980d8f6748148950a96549416f0b7c6392cfe09018716b9/vir_tui-2.6.0.tar.gz", hash = "sha256:6fd616fcd98f188ef8c532c0f5bd407136cb537f32d65e3b90848b76c3dd445a", size = 81315, upload-time = "2026-12-01T13:32:27.467Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2a/42/a0e3e12ea88cb748cd8b3eed30f95fd2a99c89d0365d55858b73caefb5d5/vir_tui-2.5.0-py3-none-any.whl", hash = "sha256:75ac550058367f3bd8c7c48ba6d0a9e712150f7ef4864134794c417df9f729c3", size = 34334, upload-time = "2026-09-14T23:36:41.844Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/67/480f211e48f5f0a771c5f94cbe4902ff0d327e504b936f8e6330c258d2b2/vir_tui-2.6.0-py3-none-any.whl", hash = "sha256:3adabfb2028bd6cf341dd7c693b731fab482276a14a951d607f5723cb125c36d", size = 40921, upload-time = "2026-12-01T13:32:26.407Z" },
 ]

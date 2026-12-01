@@ -12,9 +12,7 @@ from lattice.utils import (
     STDOUT_REPORT,
     _make_pbar,
     as_roots,
-    count_audio_files,
-    is_audio,
-    iter_audio_dirs,
+    collect_audio_dirs,
     open_report,
     parse_layout,
     relpath_under,
@@ -139,25 +137,29 @@ def compile_where(rule: str):
     """Compile a --where rule into a TagBundle predicate, sharing the playlist
     rule engine's grammar and AST walker (one rule language in the package).
 
+    The AST is parsed here, once, not per track: a --where-scoped walk used
+    to re-run the regex split and ast.parse for every file on the library.
+
     Raises RuleError with the validate_rule message when the rule can never
     evaluate; callers turn that into their own usage error."""
     err = validate_rule(rule)
     if err is not None:
         raise RuleError(err)
 
+    if not rule or not rule.strip():
+        return lambda t: True
+
+    tree = ast.parse(_pythonize_rule(rule), mode="eval")
+
     def pred(t) -> bool:
-        return _evaluate_rule(rule, t, {})
+        return _evaluate_tree(tree, t, {})
 
     return pred
 
 
-def _evaluate_rule(rule: str, t, parsed_layout: dict) -> bool:
-    """Evaluate a dynamic smart playlist rule against a track's metadata, using
-    a restricted AST walker (see _eval_node) rather than eval()."""
-    if not rule or not rule.strip():
-        return True
-
-    names = {
+def _rule_names(t, parsed_layout: dict) -> dict:
+    """The field namespace a rule evaluates against for one track."""
+    return {
         "rating": t.rating or 0.0,
         "genre": t.genre or "",
         "artist": t.artist or parsed_layout.get("artist", ""),
@@ -167,12 +169,30 @@ def _evaluate_rule(rule: str, t, parsed_layout: dict) -> bool:
         "bitrate": t.bitrate_kbps or 0,
     }
 
+
+def _evaluate_tree(tree, t, parsed_layout: dict) -> bool:
+    """Evaluate a parsed rule AST against one track's metadata (the restricted
+    walker in _eval_node, never eval())."""
+    try:
+        return bool(_eval_node(tree, _rule_names(t, parsed_layout)))
+    except Exception as e:
+        print(f"Error evaluating rule: {e}", file=sys.stderr)
+        return False
+
+
+def _evaluate_rule(rule: str, t, parsed_layout: dict) -> bool:
+    """Evaluate a dynamic smart playlist rule against a track's metadata, using
+    a restricted AST walker (see _eval_node) rather than eval()."""
+    if not rule or not rule.strip():
+        return True
+
     try:
         # Accept SQL-style AND/OR as a convenience for Python's and/or.
-        return bool(_eval_node(ast.parse(_pythonize_rule(rule), mode="eval"), names))
+        tree = ast.parse(_pythonize_rule(rule), mode="eval")
     except Exception as e:
         print(f"Error evaluating rule '{rule}': {e}", file=sys.stderr)
         return False
+    return _evaluate_tree(tree, t, parsed_layout)
 
 
 def generate_playlist(
@@ -191,7 +211,11 @@ def generate_playlist(
         return 2
 
     roots = as_roots(root_dir)
-    total_files = count_audio_files(roots)
+    # One walk serves both the total and the scan (and the rule parses once,
+    # not per track: a 50k-file library used to run the regex split and
+    # ast.parse 50,000 times).
+    audio_dirs = collect_audio_dirs(roots)
+    total_files = sum(len(audio) for _r, _d, audio in audio_dirs)
 
     if total_files == 0:
         if not quiet:
@@ -205,12 +229,13 @@ def generate_playlist(
 
     playlist_entries: list[str] = []
 
-    for src_root, dirpath, _dirs, files in iter_audio_dirs(roots):
-        # Sort files to keep album tracks in order
-        audio = sorted(f for f in files if is_audio(f))
-        if not audio:
-            continue
+    tree = (
+        None
+        if not rule or not rule.strip()
+        else ast.parse(_pythonize_rule(rule), mode="eval")
+    )
 
+    for src_root, dirpath, audio in audio_dirs:
         # Read serially, like _scan_album_dirs: a thread pool here measured
         # worse, not better (mutagen's parsing holds the GIL, so only the file
         # opens overlap and the per-task handoff dominates).
@@ -220,7 +245,8 @@ def generate_playlist(
             parsed = parse_layout(rel_path, layout)
             t = get_all_tags(filepath)
 
-            if _evaluate_rule(rule, t, parsed):
+            matched = True if tree is None else _evaluate_tree(tree, t, parsed)
+            if matched:
                 # For .m3u, we can write #EXTINF if we have duration and title
                 duration = int(t.duration_s) if t.duration_s else -1
                 artist = t.artist or parsed.get("artist", "Unknown")

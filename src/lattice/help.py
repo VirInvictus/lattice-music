@@ -53,7 +53,9 @@ def _can_color(stream=None) -> bool:
     force = os.environ.get("FORCE_COLOR")
     if force and force != "0":
         return True
-    if "NO_COLOR" in os.environ:
+    # no-color.org truthiness: an empty NO_COLOR="" does not disable (the
+    # same alignment vir-tui 2.5.1 made, so both gates agree on every value).
+    if os.environ.get("NO_COLOR"):
         return False
     if os.environ.get("PYTHON_COLORS") == "0":
         return False

@@ -16,6 +16,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+
+from lattice.tags import ReplayGainStatus
 from unittest import mock
 
 import lattice.modes.library as library_mod
@@ -304,9 +306,14 @@ class ScanGenreFallbackTests(unittest.TestCase):
             root = Path(td)
             f = root / "Jazz" / "Miles Davis" / "Kind of Blue" / "01.mp3"
             f.parent.mkdir(parents=True)
-            f.write_text("x")  # contents irrelevant; get_all_tags is mocked
+            f.write_text("x")  # contents irrelevant; the tag reader is mocked
             tagless = SimpleNamespace(artist=None, album=None, genre=None)
-            with mock.patch.object(library_mod, "get_all_tags", return_value=tagless):
+            scan = mock.patch.object(
+                library_mod,
+                "read_tags_and_replaygain",
+                return_value=(tagless, ReplayGainStatus(), (None, None)),
+            )
+            with scan:
                 dirs = library_mod._scan_album_dirs(
                     [str(root)], "{genre}/{artist}/{album}", self._Pbar()
                 )
@@ -338,9 +345,10 @@ class ScanDeterminismTests(unittest.TestCase):
             }
 
             def _tags(path):
-                return by_name[os.path.basename(path)]
+                t = by_name[os.path.basename(path)]
+                return (t, ReplayGainStatus(), (None, None))
 
-            with mock.patch.object(library_mod, "get_all_tags", _tags):
+            with mock.patch.object(library_mod, "read_tags_and_replaygain", _tags):
                 dirs = library_mod._scan_album_dirs(
                     [str(root)], "{artist}/{album}", self._Pbar()
                 )

@@ -11,26 +11,26 @@ from lattice.config import VERSION
 from lattice.modes.artwork import _has_embedded_art
 from lattice.tags import (
     TagBundle,
-    get_all_tags,
-    read_replaygain,
-    read_replaygain_values,
+    read_tags_and_replaygain,
 )
 from lattice.utils import (
     STDOUT_REPORT,
     _make_pbar,
     as_roots,
     clean_song_name,
+    collect_audio_dirs,
     count_audio_files,
     format_rating,
-    is_audio,
-    iter_audio_dirs,
     open_report,
     parse_layout,
     relpath_under,
     resolve_output,
 )
 
-Song = tuple[str, str, TagBundle]  # (filename, filepath, tags)
+Song = tuple[str, str, TagBundle, tuple[float | None, float | None]]
+# (filename, filepath, tags, (track_gain_db, album_gain_db)); the gains ride
+# the same MutagenFile open as the tags, so --exportDb's track rows never
+# re-open a file the scan already parsed.
 ArtistAlbums = dict[str, dict[str, list[Song]]]
 
 
@@ -55,7 +55,9 @@ def _most_common(counts: dict[str, int], default: str) -> str:
     return max(counts, key=lambda k: counts[k]) if counts else default
 
 
-def _scan_album_dirs(roots, layout: str, pbar, where=None) -> list[_AlbumDir]:
+def _scan_album_dirs(
+    roots, layout: str, pbar, where=None, audio_dirs=None
+) -> list[_AlbumDir]:
     """Walk one or more roots, collapsing each audio directory to an `_AlbumDir`.
     The layout is parsed against whichever root the directory lives under, so
     multi-root scans key artist/album off the correct relative path.
@@ -64,7 +66,9 @@ def _scan_album_dirs(roots, layout: str, pbar, where=None) -> list[_AlbumDir]:
     scopes the scan at track granularity: only matching tracks aggregate into
     the album records, and an album with no matching tracks drops out entirely
     (the album-granular rule the write targeting is pinned to: a where matching
-    any track selects the whole album, never a partial one)."""
+    any track selects the whole album, never a partial one). `audio_dirs` hands
+    in a pre-collected walk (utils.collect_audio_dirs) so a caller that already
+    needed the file total doesn't walk the tree twice."""
     # Read serially, on purpose. Routing these through read_tags_concurrent —
     # whether one pool per directory or one for the whole scan — measured
     # ~76% MORE user CPU on a 9.6k-file library (14.1s -> 24.7s): mutagen's
@@ -72,16 +76,12 @@ def _scan_album_dirs(roots, layout: str, pbar, where=None) -> list[_AlbumDir]:
     # per-task handoff costs more than it saves. Don't "optimize" this again
     # without measuring CPU time; wall clock on a warm page cache is far too
     # noisy to tell you anything.
+    if audio_dirs is None:
+        audio_dirs = [
+            (root, dirpath, audio) for root, dirpath, audio in collect_audio_dirs(roots)
+        ]
     results: list[_AlbumDir] = []
-    for root, dirpath, _dirs, files in iter_audio_dirs(roots):
-        # Sorted, so a tie in the counts below always breaks the same way
-        # (_most_common keeps the first-inserted key) — os.walk hands back
-        # readdir order, which made a two-artist directory's dominant name a
-        # coin flip between runs.
-        audio_in_dir = sorted(f for f in files if is_audio(f))
-        if not audio_in_dir:
-            continue
-
+    for root, dirpath, audio_in_dir in audio_dirs:
         artists_count: dict[str, int] = defaultdict(int)
         albums_count: dict[str, int] = defaultdict(int)
         genres_count: dict[str, int] = defaultdict(int)
@@ -90,7 +90,10 @@ def _scan_album_dirs(roots, layout: str, pbar, where=None) -> list[_AlbumDir]:
         for f in audio_in_dir:
             filepath = os.path.join(dirpath, f)
             parsed = parse_layout(os.path.relpath(filepath, root), layout)
-            t = get_all_tags(filepath)
+            # One open carries the tags and the ReplayGain gains together:
+            # --exportDb's track rows used to re-open every file the scan
+            # had just parsed.
+            t, _rg_flags_, rg_values = read_tags_and_replaygain(filepath)
             if where is not None and not where(t):
                 pbar.update(1)
                 continue
@@ -102,7 +105,7 @@ def _scan_album_dirs(roots, layout: str, pbar, where=None) -> list[_AlbumDir]:
             albums_count[album] += 1
             if genre:
                 genres_count[genre] += 1
-            songs.append((f, filepath, t))
+            songs.append((f, filepath, t, rg_values))
             pbar.update(1)
 
         if where is not None and not songs:
@@ -171,7 +174,7 @@ def _write_tree(
 
             f.write(f"  {connector} ALBUM: {album}{genre_str}{path_str}\n")
 
-            for j, (song, _song_path, t) in enumerate(songs):
+            for j, (song, _song_path, t, _rg) in enumerate(songs):
                 display_name = _song_display_name(song, t, artist)
                 ext = os.path.splitext(song)[1].lower().strip(".")
                 song_connector = "└──" if j == len(songs) - 1 else "├──"
@@ -258,7 +261,7 @@ def write_ai_library(
 
     albums: list[tuple[str, str, str, str, int]] = []
     for ad in album_dirs:
-        ratings = [t.rating for _f, _p, t in ad.songs if t.rating is not None]
+        ratings = [t.rating for _f, _p, t, _rg in ad.songs if t.rating is not None]
         rating_str = f"{sum(ratings) / len(ratings):.1f}" if ratings else ""
         albums.append((ad.artist, ad.album, ad.genre, rating_str, len(ad.songs)))
 
@@ -464,22 +467,22 @@ def _unescape_tsv(value: str) -> str:
     return re.sub(r"\\([\\tn])", lambda m: _TSV_UNESCAPES[m.group(1)], value)
 
 
-def _snapshot_rows(roots: list[str], pbar) -> dict[str, dict]:
-    """Current tree state: path -> {column: value}. One tag read per file,
-    serial like the other walkers (the pool is a measured regression)."""
+def _snapshot_rows(roots: list[str], pbar, audio_dirs=None) -> dict[str, dict]:
+    """Current tree state: path -> {column: value}. One combined tag+gain
+    read per file, serial like the other walkers (the pool is a measured
+    regression). `audio_dirs` hands in a pre-collected walk so a caller that
+    already counted the files doesn't walk the tree twice."""
     rows: dict[str, dict] = {}
-    for _src_root, dirpath, _subdirs, files in iter_audio_dirs(roots):
-        audio = sorted(f for f in files if is_audio(f))
-        if not audio:
-            continue
+    if audio_dirs is None:
+        audio_dirs = collect_audio_dirs(roots)
+    for _src_root, dirpath, audio in audio_dirs:
         for f in audio:
             filepath = os.path.join(dirpath, f)
             try:
                 stat = os.stat(filepath)
             except OSError:
                 continue
-            t = get_all_tags(filepath)
-            rg = read_replaygain(filepath)
+            t, rg, _values = read_tags_and_replaygain(filepath)
             rows[filepath] = {
                 "path": filepath,
                 "size": stat.st_size,
@@ -519,11 +522,14 @@ def write_snapshot(
     roots. Overwrites the target: snapshots are points in time, and a diff
     wants a fixed baseline, not an append log."""
     roots = as_roots(root_dir)
-    total = count_audio_files(roots)
+    # One walk serves both the total and the scan: count_audio_files plus
+    # the scan's own walk used to walk the tree twice.
+    audio_dirs = collect_audio_dirs(roots)
+    total = sum(len(audio) for _r, _d, audio in audio_dirs)
     if not quiet:
         print(f"Snapshotting {total} audio files under: {', '.join(roots)}")
     pbar = _make_pbar(total, "Snapshotting library", quiet)
-    rows = _snapshot_rows(roots, pbar)
+    rows = _snapshot_rows(roots, pbar, audio_dirs=audio_dirs)
     pbar.close()
 
     out_path = resolve_output(output_file)
@@ -606,11 +612,13 @@ def diff_snapshot(
     RESIZED (same path, different bytes), then ADDED and REMOVED leftovers.
     The report is the whole point; nothing is written to the library."""
     roots = as_roots(root_dir)
-    total = count_audio_files(roots)
+    # One walk serves both the total and the scan, like --snapshot.
+    audio_dirs = collect_audio_dirs(roots)
+    total = sum(len(audio) for _r, _d, audio in audio_dirs)
     if not quiet:
         print(f"Diffing {total} audio files against {snapshot_file}")
     pbar = _make_pbar(total, "Diffing snapshot", quiet)
-    current = _snapshot_rows(roots, pbar)
+    current = _snapshot_rows(roots, pbar, audio_dirs=audio_dirs)
     pbar.close()
 
     baseline = _load_snapshot(snapshot_file)
@@ -636,25 +644,23 @@ def diff_snapshot(
     removed_candidates = {
         p: baseline[p] for p in old_paths - new_paths if p not in current
     }
-    added_candidates = [p for p in new_paths - old_paths]
+    # Move matching is O(R + A): index the added paths by the mv-only
+    # signature instead of rescanning the list for every removed path (a
+    # full-library genreMap diff at 20k tracks used to do ~400M comparisons).
+    added_by_signature: dict[tuple[int, int], list[str]] = defaultdict(list)
+    for p in new_paths - old_paths:
+        row = current[p]
+        added_by_signature[(row["size"], row["mtime"])].append(p)
 
     for old_path in sorted(removed_candidates):
         old_row = baseline[old_path]
-        signature = (old_row["size"], old_row["mtime"])
-        match = next(
-            (
-                p
-                for p in added_candidates
-                if (current[p]["size"], current[p]["mtime"]) == signature
-            ),
-            None,
-        )
-        if match is not None:
-            added_candidates.remove(match)
+        bucket = added_by_signature.get((old_row["size"], old_row["mtime"]))
+        if bucket:
+            match = bucket.pop(0)
             moved.append((old_path, match))
         else:
             removed.append(old_path)
-    added.extend(sorted(added_candidates))
+    added.extend(sorted(p for bucket in added_by_signature.values() for p in bucket))
 
     for path in sorted(old_paths & new_paths):
         old_row, new_row = baseline[path], current[path]
@@ -870,7 +876,7 @@ def _populate_export_db(
         primary = _most_common(wing, "")
         years = defaultdict(int)
         durations: list[float] = []
-        for _f, _p, t in songs:
+        for _f, _p, t, _rg in songs:
             if t.year is not None:
                 years[t.year] += 1
             if t.duration_s is not None:
@@ -896,8 +902,7 @@ def _populate_export_db(
                 "INSERT INTO album_genres (album_id, genre_id) VALUES (?, ?)",
                 (album_id, gid),
             )
-        for filename, filepath, t in songs:
-            track_gain, album_gain = read_replaygain_values(filepath)
+        for filename, filepath, t, (track_gain, album_gain) in songs:
             cur.execute(
                 "INSERT INTO tracks (album_id, path, filename, ext, title,"
                 " artist, trackno, genre, year, rating, duration_s,"
@@ -962,12 +967,16 @@ def write_export_db(
         )
         return 2
 
-    total_files = count_audio_files(roots)
+    # One walk serves both the total and the scan, like --snapshot.
+    audio_dirs = collect_audio_dirs(roots)
+    total_files = sum(len(audio) for _r, _d, audio in audio_dirs)
     if not quiet:
         print(f"Found {total_files} audio files to process under: {', '.join(roots)}\n")
 
     pbar = _make_pbar(total_files, "Scanning library", quiet)
-    album_dirs = _scan_album_dirs(roots, layout, pbar, where=where)
+    album_dirs = _scan_album_dirs(
+        roots, layout, pbar, where=where, audio_dirs=audio_dirs
+    )
     pbar.close()
 
     out_path = resolve_output(output_file)

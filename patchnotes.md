@@ -1,5 +1,18 @@
 # lattice-music Patch Notes
 
+## v6.8.0 (2026-12-01)
+
+The large-library performance pass and the vir-tui adoption (issue #23), plus the vir-tui floor bump the companion sweep filed (issue #25):
+
+- `--where` and `--playlist` rules parse once per invocation, not once per track: the regex split and the AST parse ran for every file on the library (50,000 redundant parses on a 50k-track scan) and now run once before the walk.
+- Snapshot diffs match moves in O(R + A) instead of rescanning the added list for every removed path (~400M comparisons on a 20,000-track genreMap diff become dict lookups keyed on the size+mtime signature).
+- `--snapshot`, `--diff`, and `--exportDb` read each file's tags and ReplayGain in one MutagenFile open instead of two (the new `read_tags_and_replaygain` seam; the export's track rows read the gains the scan already fetched), halving the disk opens and the mutagen parsing on the walks that touch every file.
+- The same three modes, plus `--playlist`, walk the tree once and build the file total from that walk instead of a second full walk just for the progress-bar total.
+- Embedded-art probing goes in sorted order, so a two-format album's art pick no longer depends on readdir order.
+- Terminal color follows vir_tui.core's gate, one policy across the workspace: `NO_COLOR=""` no longer half-disables styling (the no-color.org truthiness alignment issue #25 flagged), and the interactive-CLI color-loss fixes from vir-tui 2.5.1 arrive with the floor bump.
+- The write-gate confirmations (`--stripRatings`, `--rerate`, `--apestrip`, `--embedArt`, `--flac2opus`, `--lyrics`, and the `--ingest` stage gates) go through `vir_tui.confirm` instead of hand-rolled input() parsing, inheriting vir-tui 2.5.3's prompt hardening. Deliberately not deduplicated: `_reset_terminal` keeps its own subprocess-driven `stty sane`, because vir_tui.reset_terminal's curses-engagement gate would skip exactly the post-flac/ffmpeg corruption it exists to fix.
+- vir-tui floor raised to `>=2.5.4` per issue #25, with the targeted `uv lock --upgrade-package vir-tui`. `VIR_TUI_THEME` presets, including vir-tui 2.6.0's hacker theme, style lattice's vir-tui-rendered output wherever the installed library ships them; no lattice-side flag, since the environment variable is vir-tui's own mechanism.
+
 ## v6.7.0 (2026-12-01)
 
 The last three standalone scripts folded into the package as write modes, so PyPI, pipx, and PyInstaller users get the whole toolkit (issue #24; spec.md §4/§5/§6 amended before any code):

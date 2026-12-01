@@ -11,6 +11,7 @@ from datetime import datetime
 from mutagen.id3 import APIC, ID3, ID3NoHeaderError
 from mutagen.mp4 import MP4Cover
 
+from vir_tui import confirm
 from vir_tui import core as ui
 
 from lattice.config import (
@@ -154,8 +155,10 @@ def _extract_best_art(directory: str) -> bytes | None:
         extractor = _ART_EXTRACTORS.get(ext)
         if not extractor:
             continue
-        # Try only the first file of each format (they should all have the same art)
-        filepath = os.path.join(directory, files_by_ext[ext][0])
+        # Sorted, so the probed file never depends on readdir order: the
+        # extractor tries the first file of each format and a two-format
+        # directory's pick used to be a coin flip between runs.
+        filepath = os.path.join(directory, sorted(files_by_ext[ext])[0])
         data = extractor(filepath)
         if data:
             return data
@@ -867,16 +870,13 @@ def run_embed_art(
 
         if not assume_yes and not json_mode and sys.stdin.isatty():
             try:
-                ans = (
-                    input(
-                        f"\nEmbed the folder art into {len(worklist)} file(s)? [y/N] "
-                    )
-                    .strip()
-                    .lower()
+                proceed = confirm(
+                    f"\nEmbed the folder art into {len(worklist)} file(s)?",
+                    danger=True,
                 )
             except EOFError:
-                ans = ""
-            if ans not in ("y", "yes"):
+                proceed = False
+            if not proceed:
                 log("Aborted by user; no files modified.")
                 return 0
 

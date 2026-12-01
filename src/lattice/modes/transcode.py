@@ -31,6 +31,7 @@ from datetime import datetime
 
 from mutagen.flac import FLAC
 from mutagen.oggopus import OggOpus
+from vir_tui import confirm
 from vir_tui import core as ui
 
 from lattice.utils import _make_pbar, iter_audio_dirs, json_summary
@@ -258,17 +259,14 @@ def run_flac2opus(
 
         if not assume_yes and not json_mode and sys.stdin.isatty():
             try:
-                ans = (
-                    input(
-                        f"\nConvert {len(planned)} FLAC file(s) to Opus and delete "
-                        "the FLACs? [y/N] "
-                    )
-                    .strip()
-                    .lower()
+                proceed = confirm(
+                    f"\nConvert {len(planned)} FLAC file(s) to Opus and delete "
+                    "the FLACs?",
+                    danger=True,
                 )
             except EOFError:
-                ans = ""
-            if ans not in ("y", "yes"):
+                proceed = False
+            if not proceed:
                 log("Aborted by user; no files converted.")
                 return 0
 
