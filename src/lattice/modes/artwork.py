@@ -1,8 +1,17 @@
 import base64
+import json
 import os
 import struct
 import sys
+import urllib.parse
+import urllib.request
 from collections import defaultdict
+from datetime import datetime
+
+from mutagen.id3 import APIC, ID3, ID3NoHeaderError
+from mutagen.mp4 import MP4Cover
+
+from vir_tui import core as ui
 
 from lattice.config import (
     ART_FORMAT_PRIORITY,
@@ -15,6 +24,7 @@ from lattice.tags import (
     MUTAGEN_MP3,
     MutagenFile,
     Picture,
+    get_all_tags,
 )
 from lattice.utils import (
     STDOUT_REPORT,
@@ -25,6 +35,7 @@ from lattice.utils import (
     count_audio_files,
     is_audio,
     iter_audio_dirs,
+    json_summary,
     open_report,
     relpath_under,
     resolve_output,
@@ -567,3 +578,364 @@ def describe_art_file(path: str | None) -> str:
         if dims
         else f"unreadable {os.path.basename(path)}"
     )
+
+
+# =====================================
+# Mode: Embed folder art (embedArt)
+# =====================================
+
+
+def _looks_like_image(data: bytes) -> str | None:
+    """The mime type for a downloaded image by magic bytes, or None. A
+    fetched 'cover' that is actually an HTML error page must never be
+    written as cover.jpg or embedded."""
+    if data.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    return None
+
+
+def _http_get(url: str) -> bytes:
+    """One GET with a UA and a hard timeout. Only https is allowed: the
+    fetch seam takes URLs from an API response, and a non-https value must
+    be rejected, not dereferenced. Module-level so tests can stub it."""
+    scheme = urllib.parse.urlsplit(url).scheme
+    if scheme != "https":
+        raise ValueError(f"refusing non-https artwork URL: {url!r}")
+    req = urllib.request.Request(
+        url, headers={"User-Agent": f"lattice-music/{_embed_user_agent()}"}
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return resp.read()
+
+
+def _embed_user_agent() -> str:
+    from lattice.config import VERSION
+
+    return VERSION
+
+
+_ITUNES_SEARCH = "https://itunes.apple.com/search?term={term}&entity=album&limit=1"
+
+
+def fetch_art_for_dir(dirpath: str, first_audio: str) -> str | None:
+    """Fetch a cover for one bare album folder from the iTunes Search API
+    (artist + album tags of the folder's first audio file) and write it as
+    cover.jpg. Returns the cover path on success, None on any refusal or
+    failure (missing tags, no result, non-image bytes, download error)."""
+    try:
+        tags = get_all_tags(first_audio)
+    except Exception:
+        return None
+    if not tags or not tags.artist or not tags.album:
+        return None
+
+    term = urllib.parse.quote(f"{tags.artist} {tags.album}")
+    try:
+        data = json.loads(_http_get(_ITUNES_SEARCH.format(term=term)).decode())
+        results = data.get("results", [])
+        art_url = results[0].get("artworkUrl100") if results else None
+        if not art_url:
+            return None
+        img = _http_get(art_url.replace("100x100bb", "600x600bb"))
+    except Exception:
+        return None
+    mime = _looks_like_image(img)
+    if mime is None:
+        return None
+    out_path = os.path.join(dirpath, "cover.jpg")
+    try:
+        with open(out_path, "wb") as f:
+            f.write(img)
+    except OSError:
+        return None
+    return out_path
+
+
+def embed_art_file(filepath: str, ext: str, img_data: bytes, mime: str) -> bool:
+    """Embed one image into one audio file, replacing any existing picture.
+    Returns False (with a stderr line) on any failure; never raises."""
+    try:
+        if ext == ".mp3":
+            if not HAVE_MUTAGEN_MP3:
+                return False
+            try:
+                tags = ID3(filepath)
+            except ID3NoHeaderError:
+                tags = ID3()
+            tags.delall("APIC")
+            tags.add(APIC(encoding=3, mime=mime, type=3, desc="", data=img_data))
+            tags.save(filepath, v2_version=3, v1=2)
+        elif ext == ".flac":
+            audio = FLAC(filepath)
+            audio.clear_pictures()
+            pic = Picture()
+            pic.type = 3
+            pic.mime = mime
+            pic.data = img_data
+            audio.add_picture(pic)
+            audio.save()
+        elif ext in (".opus", ".ogg"):
+            audio = MutagenFile(filepath)
+            if audio is None or audio.tags is None:
+                return False
+            pic = Picture()
+            pic.type = 3
+            pic.mime = mime
+            pic.data = img_data
+            b64 = base64.b64encode(pic.write()).decode("ascii")
+            audio.pop("metadata_block_picture", None)
+            audio["metadata_block_picture"] = [b64]
+            audio.save()
+        elif ext in (".m4a", ".mp4"):
+            audio = MP4(filepath)
+            if audio.tags is None:
+                audio.add_tags()
+            fmt = MP4Cover.FORMAT_PNG if mime == "image/png" else MP4Cover.FORMAT_JPEG
+            audio["covr"] = [MP4Cover(img_data, imageformat=fmt)]
+            audio.save()
+        else:
+            return False
+        return True
+    except Exception as e:
+        print(
+            ui.error(f"  [!] Failed to embed art in {os.path.basename(filepath)}: {e}"),
+            file=sys.stderr,
+        )
+        return False
+
+
+def run_embed_art(
+    root,
+    *,
+    dry_run: bool = True,
+    fetch: bool = False,
+    log_path=None,
+    assume_yes: bool = False,
+    quiet: bool = False,
+    json_mode: bool = False,
+    _title: str = "lattice embedArt - Cover Art Embedder",
+) -> int:
+    """Embed each album folder's cover image into its audio files that lack
+    embedded art. The package write mode behind `lattice --embedArt` (the
+    6.7.0 fold of scripts/slipcover.py): dry-run by default, --apply
+    performs, logged (default <root>/embedart.log). --fetch additionally
+    downloads a cover from the iTunes Search API for folders with no art at
+    all — a read-only lookup and a written cover.jpg, the same opt-in
+    network shape as --lyrics. Files that already carry embedded art are
+    never touched. Returns 1 when the root is unusable, the log is
+    unopenable, or any file errored, else 0."""
+    root = str(root)
+    if not HAVE_MUTAGEN_BASE:
+        print("ERROR: mutagen is required for art embedding.", file=sys.stderr)
+        return 2
+    if not os.path.isdir(root):
+        print(f"[!] Directory not found: {root}", file=sys.stderr)
+        return 1
+
+    if log_path is None:
+        log_path = os.path.join(root, "embedart.log")
+
+    if not quiet and not json_mode:
+        ui.print_header(f"{_title}{' [DRY RUN]' if dry_run else ''}")
+        print(f"Target: {root}")
+        print(f"Fetch missing covers from iTunes: {'Yes' if fetch else 'No'}\n")
+
+    log_fh = None
+    if not dry_run:
+        try:
+            log_fh = open(log_path, "a", encoding="utf-8")
+        except OSError as e:
+            print(ui.error(f"cannot open log file {log_path}: {e}"), file=sys.stderr)
+            return 1
+
+    def log(msg: str) -> None:
+        if not json_mode:
+            ui.tqdm.write(msg)
+        if log_fh is not None:
+            ts = datetime.now().isoformat(timespec="seconds")
+            log_fh.write(f"[{ts}] {ui.color(msg, '')}\n")
+
+    try:
+        # The worklist holds paths, not image bytes: covers are read once
+        # per folder during the apply pass, never held for the whole tree.
+        worklist: list[tuple[str, str]] = []  # (filepath, ext)
+        cover_of: dict[str, str] = {}  # dirpath -> cover path (scan-time)
+        fetched = 0
+        bare_dirs = 0
+        for _r, dirpath, _dirs, files in iter_audio_dirs(root):
+            audio = sorted(f for f in files if is_audio(f))
+            if not audio:
+                continue
+            cover = _find_cover_file(dirpath)
+            if cover is None:
+                has_embedded = False
+                for f in audio:
+                    extractor = _ART_EXTRACTORS.get(os.path.splitext(f)[1].lower())
+                    if extractor and extractor(os.path.join(dirpath, f)) is not None:
+                        has_embedded = True
+                        break
+                if has_embedded:
+                    continue
+                bare_dirs += 1
+                if not fetch:
+                    continue
+                first_audio = os.path.join(dirpath, audio[0])
+                if dry_run:
+                    # A dry run must not write cover.jpg files; the [fetch]
+                    # line is the whole fetch preview.
+                    if not json_mode:
+                        print(f"  [fetch] {dirpath}")
+                    fetched += 1
+                    continue
+                got = fetch_art_for_dir(dirpath, first_audio)
+                if got is None:
+                    log(f"  [!] no cover found for {dirpath}")
+                    continue
+                fetched += 1
+                cover = got
+                cover_of[dirpath] = got
+                log(f"  fetched cover.jpg for {dirpath}")
+                # Fall through: the fetched cover joins the embed planning
+                # below, so --apply --fetch embeds it in the same run.
+            else:
+                cover_of[dirpath] = cover
+            for f in audio:
+                ext = os.path.splitext(f)[1].lower()
+                filepath = os.path.join(dirpath, f)
+                extractor = _ART_EXTRACTORS.get(ext)
+                if not extractor:
+                    continue
+                try:
+                    has_art = extractor(filepath) is not None
+                except Exception:
+                    has_art = False
+                if not has_art:
+                    worklist.append((filepath, ext))
+
+        if not worklist and not fetched:
+            if json_mode:
+                print(
+                    json_summary(
+                        "embedArt",
+                        root,
+                        dry_run,
+                        {
+                            "files_missing_art": 0,
+                            "embedded": 0,
+                            "fetched_covers": 0,
+                            "errors": 0,
+                        },
+                    ),
+                    end="",
+                )
+            else:
+                print(ui.success("No files need cover art embedded. Nothing to do."))
+            return 0
+
+        if not json_mode:
+            head = "[DRY RUN] " if dry_run else ""
+            print(
+                f"{head}{len(worklist)} file(s) missing embedded art in folders "
+                f"with a cover image ({bare_dirs} folder(s) with no art at all"
+                + (", --fetch on" if fetch else "")
+                + ")\n"
+            )
+            for filepath, ext in worklist:
+                print(f"  {os.path.relpath(filepath, root)}  [{ext}]")
+
+        if dry_run:
+            if json_mode:
+                print(
+                    json_summary(
+                        "embedArt",
+                        root,
+                        True,
+                        {
+                            "files_missing_art": len(worklist),
+                            "embedded": 0,
+                            "fetched_covers": fetched,
+                            "errors": 0,
+                        },
+                    ),
+                    end="",
+                )
+                return 0
+            print("\nDry run: no files modified.")
+            return 0
+
+        if not assume_yes and not json_mode and sys.stdin.isatty():
+            try:
+                ans = (
+                    input(
+                        f"\nEmbed the folder art into {len(worklist)} file(s)? [y/N] "
+                    )
+                    .strip()
+                    .lower()
+                )
+            except EOFError:
+                ans = ""
+            if ans not in ("y", "yes"):
+                log("Aborted by user; no files modified.")
+                return 0
+
+        log(f"Embedding folder art into {len(worklist)} file(s) under {root}")
+        embedded = 0
+        errors = 0
+        pbar = _make_pbar(len(worklist), ui.info("Embedding art"), quiet)
+        img_cache: dict[str, tuple[bytes, str]] = {}
+        for filepath, ext in worklist:
+            dirpath = os.path.dirname(filepath)
+            if dirpath not in img_cache:
+                cover = cover_of.get(dirpath)
+                if cover is None:
+                    errors += 1
+                    pbar.update(1)
+                    continue
+                try:
+                    with open(cover, "rb") as cf:
+                        data = cf.read()
+                    mime = _looks_like_image(data)
+                    if mime is None:
+                        mime = "image/jpeg"
+                    img_cache[dirpath] = (data, mime)
+                except OSError as e:
+                    log(
+                        f"  [!] {os.path.relpath(filepath, root)}: cover unreadable: {e}"
+                    )
+                    errors += 1
+                    pbar.update(1)
+                    continue
+            data, mime = img_cache[dirpath]
+            if embed_art_file(filepath, ext, data, mime):
+                embedded += 1
+                log(f"  embedded {mime} into {os.path.relpath(filepath, root)}")
+            else:
+                errors += 1
+                log(f"  [!] FAILED {os.path.relpath(filepath, root)}")
+            pbar.update(1)
+        pbar.close()
+        log(f"-> embedded {embedded}; fetched {fetched} cover(s); {errors} error(s).")
+        if json_mode:
+            print(
+                json_summary(
+                    "embedArt",
+                    root,
+                    False,
+                    {
+                        "files_missing_art": len(worklist),
+                        "embedded": embedded,
+                        "fetched_covers": fetched,
+                        "errors": errors,
+                    },
+                ),
+                end="",
+            )
+        if errors:
+            return 1
+    finally:
+        if log_fh is not None:
+            log_fh.close()
+
+    return 0

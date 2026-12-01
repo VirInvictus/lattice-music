@@ -528,6 +528,33 @@ MODES: tuple[Mode, ...] = (
         shared=("root", "output", "quiet"),
     ),
     Mode(
+        dest="embed_art",
+        flag="--embedArt",
+        category="artwork",
+        summary="Embed each folder's cover image into its audio files "
+        "(write mode: dry-run by default, --apply writes)",
+        detail="For every album folder with a cover image, embed it into "
+        "the audio files that carry no embedded art; files that already "
+        "have art are never touched. --fetch additionally asks the iTunes "
+        "Search API for a cover.jpg in folders with no art at all (a "
+        "read-only lookup and a written image, the opt-in network shape of "
+        "--lyrics). The write mode behind the slipcover.py companion. "
+        "Write mode: dry-run by default, logged to <root>/embedart.log.",
+        usage="lattice --embedArt ROOT [--apply] [--fetch]",
+        example="lattice --embedArt ~/Music --dry-run\n"
+        "lattice --embedArt ~/Music --apply --fetch",
+        shared=("root_one", "json", "apply", "dry_run", "quiet"),
+        own=(
+            Opt(
+                "fetch",
+                "--fetch",
+                "Fetch a cover from the iTunes Search API for folders with "
+                "no art at all, validate the download is a real JPEG/PNG, "
+                "and save it as cover.jpg before embedding.",
+            ),
+        ),
+    ),
+    Mode(
         dest="auditArtQuality",
         flag="--auditArtQuality",
         category="artwork",
@@ -920,6 +947,62 @@ MODES = MODES + (
         "Write mode: dry-run by default, logged to <root>/stripratings.log.",
         usage="lattice --stripRatings ROOT [--apply]",
         example="lattice --stripRatings ~/Downloads/Nicotine/Completed --apply",
+        shared=("root_one", "json", "apply", "dry_run", "quiet"),
+        own=(),
+    ),
+    Mode(
+        dest="flac2opus",
+        flag="--flac2opus",
+        category="write",
+        summary="Convert FLAC files to Opus and retire the sources "
+        "(write mode: dry-run by default, --apply converts)",
+        detail="Encode each FLAC to a same-stem Opus through ffmpeg "
+        "(libopus, --bitrate, default 128k), verify the duration against "
+        "the source, copy tags and cover art directly with mutagen, and "
+        "only then atomically replace the output and delete the FLAC "
+        "(--keep-flac keeps it). A folder that already has a same-stem "
+        ".opus is skipped outright; nothing overwrites or deletes it, and "
+        "any failure cleans up only the temp file. The FLAC's own "
+        "REPLAYGAIN_* stamps are not copied (wrong reference for Opus); "
+        "rescan with --replayGain. Requires ffmpeg (exit 2 without it). "
+        "Write mode: dry-run by default, logged to <root>/flac2opus.log.",
+        usage="lattice --flac2opus ROOT [--apply] [--bitrate KBPS] [--keep-flac]",
+        example="lattice --flac2opus ~/Music --dry-run\n"
+        "lattice --flac2opus ~/Music --apply --bitrate 160",
+        shared=("root_one", "json", "apply", "dry_run", "quiet"),
+        own=(
+            Opt(
+                "bitrate",
+                "--bitrate KBPS",
+                "Opus bitrate in kbps (default 128).",
+            ),
+            Opt(
+                "keep_flac",
+                "--keep-flac",
+                "Keep the original FLAC after a verified conversion "
+                "(the safety opt-in; the default deletes the source once "
+                "the Opus is committed).",
+            ),
+        ),
+    ),
+    Mode(
+        dest="rerate",
+        flag="--rerate",
+        category="write",
+        summary="Reconcile DeaDBeeF MP3 POPM rating bytes with foobar2000 "
+        "(write mode: dry-run by default, --apply rewrites)",
+        detail="DeaDBeeF and foobar2000 store MP3 ratings on different "
+        "POPM scales, so a rating set in one reads shifted in the other. "
+        "Exactly two bytes disagree (127 reads 2 stars in DeaDBeeF and 3 in "
+        "foobar, 254 reads 4 vs 5) and exactly two bytes make both players "
+        "agree; this rewrites 127 -> 64 and 254 -> 196 and nothing else. "
+        "foobar's canonical bytes, MusicBee's values, unrated files, and "
+        "every non-MP3 are left alone; idempotent. The remap keys on the "
+        "byte alone (no email filter): check the preview for unexpected "
+        "emails before applying to a library tagged by other software. "
+        "Write mode: dry-run by default, logged to <root>/rerate.log.",
+        usage="lattice --rerate ROOT [--apply]",
+        example="lattice --rerate ~/Music --dry-run\nlattice --rerate ~/Music --apply",
         shared=("root_one", "json", "apply", "dry_run", "quiet"),
         own=(),
     ),

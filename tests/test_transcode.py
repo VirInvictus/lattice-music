@@ -1,0 +1,206 @@
+"""Tests for `--flac2opus`, the FLAC -> Opus converter (the 6.7.0 fold of
+scripts/flac2opus.py, now a launcher). The brain is modes/transcode.py's
+convert_flac_to_opus, exercised against a copy of the committed FLAC fixture
+with the ffmpeg subprocess mocked (the suite never invokes ffmpeg) and the
+Opus container stubbed where a save must be simulated. The safety contract
+is the point here: a pre-existing same-stem .opus is never touched, every
+failure cleans only the .part temp file and keeps the original FLAC, and the
+FLAC's own ReplayGain_* stamps are not copied onto the Opus output."""
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from mutagen.flac import FLAC
+
+from lattice.modes import transcode
+from lattice.modes.transcode import convert_flac_to_opus, run_flac2opus
+
+FIXTURES = Path(__file__).parent / "fixtures" / "library"
+FLAC_SRC = FIXTURES / "Aphex Twin" / "Selected Ambient Works" / "01 - Xtal.flac"
+
+
+class _FakeOpus:
+    """The slice of mutagen's OggOpus that convert_flac_to_opus touches."""
+
+    def __init__(self, length):
+        self.info = type("Info", (), {"length": length})()
+        self.saved = False
+        self.copied = {}
+        self._pictures = []
+
+    def get(self, key, default):
+        return self._pictures if key == "metadata_block_picture" else default
+
+    def __setitem__(self, key, value):
+        self.copied[key] = value
+
+    def save(self):
+        self.saved = True
+
+
+class ConvertFlacToOpusTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.td = Path(self._tmp.name)
+        self.flac = self.td / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+        self.flac_len = FLAC(str(self.flac)).info.length
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_pre_existing_same_stem_opus_is_never_touched(self):
+        opus = self.td / "01.opus"
+        opus.write_bytes(b"PRESERVE ME")
+        ran: list = []
+        with mock.patch.object(
+            transcode.subprocess, "run", side_effect=lambda *a, **k: ran.append(a)
+        ):
+            ok, err = convert_flac_to_opus(str(self.flac), 128)
+        self.assertFalse(ok)
+        self.assertIn("already exists", err)
+        self.assertEqual(opus.read_bytes(), b"PRESERVE ME")
+        self.assertTrue(self.flac.exists())
+        self.assertEqual(ran, [])
+
+    def test_ffmpeg_failure_leaves_only_the_flac(self):
+        err = subprocess.CalledProcessError(1, "ffmpeg")
+        err.stderr = b"decode boom"
+        with mock.patch.object(transcode.subprocess, "run", side_effect=err):
+            ok, error = convert_flac_to_opus(str(self.flac), 128)
+        self.assertFalse(ok)
+        self.assertIn("ffmpeg failed", error)
+        self.assertEqual([p.name for p in self.td.iterdir()], ["01.flac"])
+
+    def test_duration_mismatch_cleans_the_temp_file(self):
+        def factory(path):
+            return _FakeOpus(self.flac_len + 5.0)
+
+        def fake_run(cmd, **k):
+            Path(cmd[-1]).write_bytes(b"partial")
+
+        with (
+            mock.patch.object(transcode, "OggOpus", side_effect=factory),
+            mock.patch.object(transcode.subprocess, "run", side_effect=fake_run),
+        ):
+            ok, error = convert_flac_to_opus(str(self.flac), 128)
+        self.assertFalse(ok)
+        self.assertIn("duration mismatch", error)
+        self.assertEqual([p.name for p in self.td.iterdir()], ["01.flac"])
+
+    def test_save_failure_cleans_the_temp_file(self):
+        def factory(path):
+            opus = _FakeOpus(self.flac_len)
+            opus.save = lambda: (_ for _ in ()).throw(OSError("disk full"))
+            return opus
+
+        def fake_run(cmd, **k):
+            Path(cmd[-1]).write_bytes(b"partial")
+
+        with (
+            mock.patch.object(transcode, "OggOpus", side_effect=factory),
+            mock.patch.object(transcode.subprocess, "run", side_effect=fake_run),
+        ):
+            ok, _error = convert_flac_to_opus(str(self.flac), 128)
+        self.assertFalse(ok)
+        self.assertEqual([p.name for p in self.td.iterdir()], ["01.flac"])
+
+    def test_success_commits_opus_and_retires_flac_without_replaygain(self):
+        # Seed a stale FLAC ReplayGain stamp on the copy: it is computed for
+        # the lossless stream and must not ride onto the Opus output.
+        f = FLAC(str(self.flac))
+        f["replaygain_track_gain"] = "-5.00 dB"
+        f.save()
+        opus = _FakeOpus(self.flac_len)
+
+        def fake_run(cmd, **k):
+            # The .part temp name hides the muxer from extension detection,
+            # so the command must select the ogg container explicitly.
+            self.assertIn("-f", cmd)
+            self.assertEqual(cmd[cmd.index("-f") + 1], "ogg")
+            self.assertIn("128k", cmd)
+            Path(cmd[-1]).write_bytes(b"encoded bytes")
+
+        with (
+            mock.patch.object(transcode, "OggOpus", return_value=opus),
+            mock.patch.object(transcode.subprocess, "run", side_effect=fake_run),
+        ):
+            ok, error = convert_flac_to_opus(str(self.flac), 128)
+        self.assertTrue(ok)
+        self.assertIsNone(error)
+        self.assertTrue(opus.saved)
+        self.assertEqual((self.td / "01.opus").read_bytes(), b"encoded bytes")
+        self.assertFalse(self.flac.exists())
+        self.assertEqual([p.name for p in self.td.iterdir()], ["01.opus"])
+        copied = {k.lower() for k in opus.copied}
+        self.assertNotIn("replaygain_track_gain", copied)
+        self.assertIn("album", copied)
+
+    def test_keep_flac_retires_nothing(self):
+        opus = _FakeOpus(self.flac_len)
+
+        def fake_run(cmd, **k):
+            Path(cmd[-1]).write_bytes(b"encoded bytes")
+
+        with (
+            mock.patch.object(transcode, "OggOpus", return_value=opus),
+            mock.patch.object(transcode.subprocess, "run", side_effect=fake_run),
+        ):
+            ok, _error = convert_flac_to_opus(str(self.flac), 128, keep_flac=True)
+        self.assertTrue(ok)
+        self.assertTrue((self.td / "01.opus").exists())
+        self.assertTrue(self.flac.exists())
+
+
+class RunFlac2OpusTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.flac = self.root / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_missing_ffmpeg_refuses_with_exit_2(self):
+        with mock.patch.object(transcode.shutil, "which", return_value=None):
+            rc = run_flac2opus(self.root, dry_run=True, quiet=True)
+        self.assertEqual(rc, 2)
+
+    def test_dry_run_json_is_parseable_and_writes_nothing(self):
+        import contextlib
+        import io
+        import json
+
+        with mock.patch.object(
+            transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+        ):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = run_flac2opus(self.root, dry_run=True, quiet=True, json_mode=True)
+        self.assertEqual(rc, 0)
+        doc = json.loads(buf.getvalue())
+        self.assertTrue(doc["dry_run"])
+        self.assertEqual(doc["counts"]["scanned"], 1)
+        # The dry summary carries the planned count (the stripratings
+        # convention); nothing is actually converted under dry_run=True.
+        self.assertEqual(doc["counts"]["converted"], 1)
+        self.assertTrue(self.flac.exists())
+        self.assertFalse((self.root / "01.opus").exists())
+
+    def test_apply_counts_skipped_stems(self):
+        (self.root / "01.opus").write_bytes(b"PRESERVE ME")
+        with mock.patch.object(
+            transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+        ):
+            rc = run_flac2opus(self.root, dry_run=True, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual((self.root / "01.opus").read_bytes(), b"PRESERVE ME")
+
+
+if __name__ == "__main__":
+    unittest.main()

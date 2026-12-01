@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.6.3  
+**Version:** 6.7.0  
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT
@@ -157,6 +157,9 @@ test suite. Mode dispatch itself is unchanged.
 | Genre authority apply | `--genreTidy-apply` | Retag every album whose genre is not on its artist's map line to the line's first (canonical) genre, through the package's one genre-write path; write mode, dry-run by default, log `<root>/genre_tidy.log` |
 | Import ritual | `--ingest` | Sequence the import stages over one root: stripRatings (over the staging inbox only; the ritual never rating-strips the filed library), then genreMap, then apestrip, then clean --all, then the post-state health digest, read at the layout the ritual built (Genre/Artist/Album after an applied genreMap stage; a `--baseline` snapshot TSV adds a diff report). Dry-run by default, `--apply` runs the stages behind per-stage confirmations (auto-proceeded on a non-TTY or under `--json`); each stage keeps its own dry-run/apply contract and log, and the one summary file (`<root>/ingest_summary.txt`, `--output` to name it, `-` to stream it to stdout) points into them; sequencing only, no new write verb |
 | Genre folder map | `--genreMap` | Restructure a flat Artist/Album library into Genre/Artist/Album, moving each album folder under its dominant genre tag (depth-aware classify, live genre-vocabulary gate, `Unfiltered/` staging-inbox semantics, `--only-genre` staged rollout, `--refile-mismatched`, `--allow-new-genre`); mv-only on one filesystem, destinations never overwritten, emptied sources pruned; the package's one folder-moving mode: dry-run by default, `--apply` performs, every move appended to a manifest TSV written ahead of the rename (a pending intent row flushed and fsynced first, the completed row after; a move whose undo record cannot be made durable is refused) that `--revert` replays in reverse |
+| Cover embed | `--embedArt` | Embed each album folder's cover image into the folder's audio files that carry no embedded art (files that already have art are never touched); `--fetch` additionally queries the iTunes Search API for a `cover.jpg` in folders with no art at all, validating the download is a real JPEG/PNG and taking https URLs only (a read-only lookup, the package's second network touchpoint beside `--lyrics`); write mode, dry-run by default, log `<root>/embedart.log` |
+| FLAC to Opus | `--flac2opus` | Encode each FLAC to a same-stem Opus via `ffmpeg` (`--bitrate`, default 128k; `--workers` parallelizes the pool), verify the duration against the source, copy tags and cover art with mutagen (the FLAC's own `REPLAYGAIN_*` stamps are not copied), and only then atomically replace the output and delete the FLAC (`--keep-flac` keeps it); a pre-existing same-stem `.opus` is skipped outright and no failure path can delete it, any failure removes only the temp file and keeps the FLAC; requires `ffmpeg` (exit 2 without it); write mode, dry-run by default, log `<root>/flac2opus.log` |
+| Rating reconcile | `--rerate` | Rewrite exactly the two POPM bytes DeaDBeeF and foobar2000 read differently (127 -> 64, 254 -> 196) so both players show the same stars; MP3/POPM only, the remap keys on the byte alone (no email filter), foobar's canonical bytes and MusicBee's are left alone, idempotent; write mode, dry-run by default, log `<root>/rerate.log` |
 
 ---
 
@@ -214,8 +217,9 @@ without `--output` refuses with exit 2.
 
 - **Not a player.** It reads tags; it does not play audio.
 - **Not a tagger.** It reads metadata; it writes metadata only via the explicit
-  write modes `--clean`, `--apestrip`, `--stripRatings`, `--replayGain`,
-  `--retag`, and `--genreTidy-apply` (opt-in via `--apply`, logged, dry-run by
+  write modes `--clean`, `--apestrip`, `--stripRatings`, `--rerate`,
+  `--replayGain`, `--retag`, `--genreTidy-apply`, and `--embedArt` (opt-in via
+  `--apply`, logged, dry-run by
   default; `--replayGain` shells out to `rsgain` and requires it on PATH for a
   real run; `--retag` is dir-scoped to a single album directory;
   `--stripRatings` deletes rating tags only: the sources `get_all_tags`
@@ -223,14 +227,22 @@ without `--output` refuses with exit 2.
   frames survive, and its per-format source lists come from the same helpers
   the reader uses, so a tag the stripper would remove is always a tag the
   reader would decode; --apply refuses rating-protected roots except
-  through a staging inbox). It reorganizes the tree
+  through a staging inbox; `--rerate` rewrites exactly the two POPM bytes
+  DeaDBeeF and foobar2000 read differently, nothing else;
+  `--embedArt` writes only pictures into files that carry none).
+  It reorganizes the tree
   only via the explicit `--genreMap` mode, which moves album folders under
   their dominant genre with `mv`-only semantics on one filesystem (a move is a
   rename, so tags and audio bytes are never read or rewritten by it), dry-run
   by default with `--apply` to perform, every move appended to a manifest TSV
   written ahead of the rename (a pending intent row flushed and fsynced
   before it, the completed row after; a move whose undo record cannot be
-  made durable is refused) that `--revert` replays in reverse. Every other
+  made durable is refused) that `--revert` replays in reverse. It re-encodes
+  audio only via the explicit `--flac2opus` mode: a same-stem Opus written
+  through a temp file, committed atomically after the duration check, tag
+  copy, and save all succeed, the source FLAC deleted only then
+  (`--keep-flac` keeps it), a pre-existing same-stem `.opus` never touched,
+  and any failure leaving the original FLAC on disk. Every other
   mode writes no tags and no
   audio: its only outputs are the reports and playlists it writes outside the
   library, cover art extracted by `--extractArt`, the `.lrc` sidecar files
@@ -242,20 +254,19 @@ without `--output` refuses with exit 2.
   derived artifact, rebuilt wholesale on every run and never read back by
   lattice, so the filesystem stays the only source of truth.
 - **Not a sync tool.** It does not interact with cloud services or devices. The
-  single exception is `--lyrics`' read-only lookup against the open LRCLIB API:
-  it fetches lyrics for files already in the library and pushes nothing
-  anywhere.
+  only network traffic is read-only lookup: `--lyrics` against the open LRCLIB
+  API (it fetches lyrics for files already in the library) and `--embedArt
+  --fetch` against the iTunes Search API (it fetches a cover image for folders
+  with no art at all). Neither pushes anything anywhere.
 
 ## 6. Companion Scripts
 
-Three destructive operations remain standalone Python scripts in the `scripts/`
-directory (they are not installed by `pip` or `pipx`, and are run directly).
-`cleaner.py`, `apestrip.py`, `replaygain.py`, `retag.py`, `genre_tidy.py`, and
-`genre_foldermap.py` were promoted into the package as write modes (5.0.0 and
-6.0.0); the scripts by those names survive as thin launchers over the package
-implementation, preserving their historical CLIs.
-
-Notable scripts include:
-- `slipcover.py`: Embeds existing folder cover art (`cover.jpg`, etc.) into audio files lacking embedded art, maintaining parity between the filesystem and embedded metadata.
-- `flac2opus.py`: Converts FLAC files to Opus 128kbps, guaranteeing tag and duration parity before cleanly deleting the original FLAC.
-- `rerate.py`: the MP3 POPM rating reconciler documented in `README.md`. (`cleaner.py`, `apestrip.py`, `replaygain.py`, `retag.py`, `genre_tidy.py`, and `genre_foldermap.py` are now launchers over the package's write modes.)
+All nine `scripts/` helpers are now thin launchers over the package's write
+modes; nothing is implemented there anymore, so a script and its
+`lattice --*` mode cannot drift. Since 6.7.0 every launcher prints a
+deprecation line to stderr pointing at its mode: `--embedArt` folded
+`slipcover.py`, `--flac2opus` folded `flac2opus.py`, and `--rerate` folded
+`rerate.py` (the last three standalone implementations). The launchers keep
+their historical CLIs — apply-by-default where the script always applied, so
+aliases and cron don't change — and the directory retires in 6.8.0; after
+that, the package modes are the only entry points.

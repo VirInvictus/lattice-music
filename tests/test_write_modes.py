@@ -578,6 +578,8 @@ class TuiWriteModeTests(unittest.TestCase):
                 "Reorganize into Genre/Artist/Album (genreMap)",
                 "Strip rating tags (stripRatings)",
                 "Import ritual: stripRatings + genreMap + apestrip + clean (ingest)",
+                "Convert FLAC to Opus (flac2opus)",
+                "Reconcile POPM ratings (rerate)",
             ],
         )
 
@@ -596,6 +598,9 @@ class TuiWriteModeTests(unittest.TestCase):
         self.assertEqual(tui._MAIN_ALIASES["strip"], (4, 8))
         self.assertEqual(tui._MAIN_ALIASES["stripratings"], (4, 8))
         self.assertEqual(tui._MAIN_ALIASES["ingest"], (4, 9))
+        self.assertEqual(tui._MAIN_ALIASES["embedart"], (2, 4))
+        self.assertEqual(tui._MAIN_ALIASES["flac2opus"], (4, 10))
+        self.assertEqual(tui._MAIN_ALIASES["rerate"], (4, 11))
         self.assertEqual(tui._SEL_CHANGE_ROOT, (5, 0))
         self.assertEqual(tui._SEL_QUIT, (6, 0))
 
@@ -660,6 +665,85 @@ class ApplyJsonCommitTests(unittest.TestCase):
         doc = json.loads(out[out.index("{") :])
         self.assertTrue(doc["dry_run"])
         self.assertIsNotNone(get_all_tags(str(album_path(self.root, "01.mp3"))).rating)
+
+
+class FoldedScriptModeWiringTests(unittest.TestCase):
+    """The 6.7.0 fold (issue #24): --embedArt / --flac2opus / --rerate are
+    the package write modes behind the three remaining standalone scripts.
+    The TUI gate passes assume_yes=True where the CLI face keeps its own TTY
+    prompt, so (like clean/apestrip/lyrics) their wiring is pinned
+    structurally here instead of as kwargs-parity cases: dry-run is the
+    default, --apply opts in, the mode-specific flags plumb through, and
+    --json carries the run summary."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "Music"
+        album = self.root / "Art" / "Album"
+        album.mkdir(parents=True)
+        shutil.copy(FLAC_SRC, album / "01.flac")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _main(self, argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            rc = cli.main(argv)
+        return rc, buf.getvalue()
+
+    def test_embed_art_dry_run_by_default_touches_nothing(self):
+        rc, out = self._main(["--embedArt", str(self.root), "--json"])
+        doc = json.loads(out[out.index("{") :])
+        self.assertEqual(rc, 0)
+        self.assertEqual(doc["mode"], "embedArt")
+        self.assertTrue(doc["dry_run"])
+
+    def test_embed_art_fetch_flag_plumbs_through(self):
+        with mock.patch.object(cli, "run_embed_art", return_value=0) as m:
+            cli.main(["--embedArt", str(self.root), "--apply", "--fetch"])
+        self.assertEqual(m.call_args.kwargs.get("dry_run"), False)
+        self.assertEqual(m.call_args.kwargs.get("fetch"), True)
+
+    def test_flac2opus_flags_plumb_through(self):
+        with mock.patch.object(cli, "run_flac2opus", return_value=0) as m:
+            cli.main(
+                [
+                    "--flac2opus",
+                    str(self.root),
+                    "--apply",
+                    "--bitrate",
+                    "160",
+                    "--keep-flac",
+                ]
+            )
+        self.assertEqual(m.call_args.kwargs.get("dry_run"), False)
+        self.assertEqual(m.call_args.kwargs.get("bitrate"), 160)
+        self.assertEqual(m.call_args.kwargs.get("keep_flac"), True)
+
+    def test_rerate_dry_run_by_default_and_apply_opts_in(self):
+        with mock.patch.object(cli, "run_rerate", return_value=0) as m:
+            cli.main(["--rerate", str(self.root)])
+        self.assertEqual(m.call_args.kwargs.get("dry_run"), True)
+        with mock.patch.object(cli, "run_rerate", return_value=0) as m:
+            cli.main(["--rerate", str(self.root), "--apply", "--json"])
+        self.assertEqual(m.call_args.kwargs.get("dry_run"), False)
+        self.assertEqual(m.call_args.kwargs.get("json_mode"), True)
+
+    def test_flac2opus_json_summary_is_parseable(self):
+        rc, out = self._main(["--flac2opus", str(self.root), "--json", "--output", "-"])
+        self.assertEqual(rc, 0)
+        doc = json.loads(out[out.index("{") :])
+        self.assertEqual(doc["mode"], "flac2opus")
+        self.assertTrue(doc["dry_run"])
+        self.assertEqual(doc["counts"]["scanned"], 1)
+
+    def test_rerate_json_summary_is_parseable(self):
+        rc, out = self._main(["--rerate", str(self.root), "--json", "--output", "-"])
+        self.assertEqual(rc, 0)
+        doc = json.loads(out[out.index("{") :])
+        self.assertEqual(doc["mode"], "rerate")
+        self.assertTrue(doc["dry_run"])
 
 
 if __name__ == "__main__":

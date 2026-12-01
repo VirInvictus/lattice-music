@@ -1,0 +1,219 @@
+"""Tests for `--embedArt`, the cover-art embedder (the 6.7.0 fold of
+scripts/slipcover.py, now a launcher). The brain is modes/artwork.py's
+run_embed_art section: folders with a cover image get it embedded into the
+audio files that lack embedded art, files that already have art are never
+touched, --fetch downloads a validated image for bare folders through the
+_http_get seam, and the whole thing is a dry-run-by-default write mode."""
+
+import base64
+import contextlib
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3
+
+from lattice.modes import artwork
+from lattice.modes.artwork import (
+    _looks_like_image,
+    embed_art_file,
+    fetch_art_for_dir,
+    run_embed_art,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "library"
+MP3_SRC = FIXTURES / "Cursive" / "Domestica" / "01 - The Casualty.mp3"
+FLAC_SRC = FIXTURES / "Aphex Twin" / "Selected Ambient Works" / "01 - Xtal.flac"
+
+# A real 1x1 PNG, so _looks_like_image accepts it and the embedders take it.
+PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+class LooksLikeImageTests(unittest.TestCase):
+    def test_accepts_jpeg_and_png_magic(self):
+        self.assertEqual(_looks_like_image(b"\xff\xd8\xff\xe0rest"), "image/jpeg")
+        self.assertEqual(_looks_like_image(PNG_BYTES), "image/png")
+
+    def test_rejects_an_html_error_page(self):
+        self.assertIsNone(_looks_like_image(b"<html><body>503</body></html>"))
+        self.assertIsNone(_looks_like_image(b""))
+
+
+class EmbedArtFileTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.td = Path(self._tmp.name)
+        self.flac = self.td / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+        self.mp3 = self.td / "02.mp3"
+        shutil.copy(MP3_SRC, self.mp3)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _strip_art(self):
+        f = FLAC(str(self.flac))
+        f.clear_pictures()
+        f.save()
+        id3 = ID3(str(self.mp3))
+        id3.delall("APIC")
+        id3.save(str(self.mp3), v2_version=3, v1=2)
+
+    def test_embeds_into_artless_flac_and_mp3(self):
+        self._strip_art()
+        self.assertTrue(embed_art_file(str(self.flac), ".flac", PNG_BYTES, "image/png"))
+        audio = FLAC(str(self.flac))
+        self.assertEqual(len(audio.pictures), 1)
+        self.assertEqual(audio.pictures[0].data, PNG_BYTES)
+        self.assertTrue(embed_art_file(str(self.mp3), ".mp3", PNG_BYTES, "image/png"))
+        self.assertEqual(len(ID3(str(self.mp3)).getall("APIC")), 1)
+
+    def test_unsupported_extension_is_a_clean_false(self):
+        self.assertFalse(embed_art_file(str(self.flac), ".wav", PNG_BYTES, "image/png"))
+
+
+class RunEmbedArtTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.album = self.root / "Art" / "Album"
+        self.album.mkdir(parents=True)
+        self.flac = self.album / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+        f = FLAC(str(self.flac))
+        f.clear_pictures()
+        f.save()
+        (self.album / "cover.jpg").write_bytes(b"\xff\xd8\xff\xe0fakejpeg")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_dry_run_writes_nothing(self):
+        rc = run_embed_art(self.root, dry_run=True, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(FLAC(str(self.flac)).pictures, [])
+
+    def test_apply_embeds_folder_cover_into_artless_file(self):
+        rc = run_embed_art(self.root, dry_run=False, quiet=True)
+        self.assertEqual(rc, 0)
+        pictures = FLAC(str(self.flac)).pictures
+        self.assertEqual(len(pictures), 1)
+        self.assertEqual(pictures[0].data, b"\xff\xd8\xff\xe0fakejpeg")
+        log_text = (self.root / "embedart.log").read_text(encoding="utf-8")
+        self.assertIn("embedded", log_text)
+
+    def test_file_that_already_has_art_is_untouched(self):
+        FLAC(str(self.flac)).save()  # ensure a saveable state
+        f = FLAC(str(self.flac))
+        f.clear_pictures()
+        f.save()
+        # Give the file art AFTER the scan would see it: the mode must plan
+        # on the scan pass, so instead seed art and confirm the worklist is
+        # empty and nothing is rewritten.
+        from mutagen.flac import Picture
+
+        f = FLAC(str(self.flac))
+        pic = Picture()
+        pic.type = 3
+        pic.mime = "image/png"
+        pic.data = PNG_BYTES
+        f.add_picture(pic)
+        f.save()
+        before = self.flac.read_bytes()
+        rc = run_embed_art(self.root, dry_run=False, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.flac.read_bytes(), before)
+        self.assertEqual(len(FLAC(str(self.flac)).pictures), 1)
+
+    def test_json_summary_is_parseable_in_both_faces(self):
+        import json
+
+        for dry in (True, False):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = run_embed_art(self.root, dry_run=dry, quiet=True, json_mode=True)
+            self.assertEqual(rc, 0)
+            doc = json.loads(buf.getvalue())
+            self.assertEqual(doc["mode"], "embedArt")
+            self.assertEqual(doc["dry_run"], dry)
+            self.assertIn("files_missing_art", doc["counts"])
+
+    def test_fetch_downloads_validated_image_for_bare_folder(self):
+        (self.album / "cover.jpg").unlink()
+        search = json.dumps(
+            {
+                "results": [
+                    {"artworkUrl100": "https://is1.example.com/cover100x100bb.jpg"}
+                ]
+            }
+        ).encode()
+
+        def fake_get(url):
+            if "itunes.apple.com/search" in url:
+                return search
+            assert url.endswith("600x600bb.jpg")
+            return PNG_BYTES
+
+        with mock.patch.object(
+            artwork,
+            "_http_get",
+            side_effect=fake_get,
+        ):
+            rc = run_embed_art(self.root, dry_run=False, fetch=True, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual((self.album / "cover.jpg").read_bytes(), PNG_BYTES)
+        self.assertEqual(len(FLAC(str(self.flac)).pictures), 1)
+
+    def test_fetch_rejects_a_non_image_download(self):
+        (self.album / "cover.jpg").unlink()
+        search = json.dumps(
+            {"results": [{"artworkUrl100": "https://is1.example.com/x100x100bb.jpg"}]}
+        ).encode()
+
+        def fake_get(url):
+            return search if "search" in url else b"<html>error page</html>"
+
+        with mock.patch.object(
+            artwork,
+            "_http_get",
+            side_effect=fake_get,
+        ):
+            rc = run_embed_art(self.root, dry_run=False, fetch=True, quiet=True)
+        self.assertEqual(rc, 0)  # nothing errored; the folder is just bare
+        self.assertFalse((self.album / "cover.jpg").exists())
+        self.assertEqual(FLAC(str(self.flac)).pictures, [])
+
+    def test_fetch_seam_refuses_non_https(self):
+        from lattice.modes import artwork
+
+        with self.assertRaises(ValueError):
+            artwork._http_get("http://is1.example.com/cover.jpg")
+
+
+class FetchArtForDirTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.td = Path(self._tmp.name)
+        self.flac = self.td / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_missing_artist_or_album_tags_refuse(self):
+        f = FLAC(str(self.flac))
+        f.clear_pictures()
+        f["artist"] = "Someone"
+        f.save()  # no album tag
+        self.assertIsNone(fetch_art_for_dir(str(self.td), str(self.flac)))
+
+
+if __name__ == "__main__":
+    unittest.main()

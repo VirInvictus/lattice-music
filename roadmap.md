@@ -22,9 +22,13 @@
 | Machine-surface passes | v6.3.0-v6.4.3 | truthful exit taxonomy, `--output -`, `help --json`, contract violations closed, analysis-correctness fixes |
 | Report discipline | v6.5.0 | stdout-by-default reports, `resolve_output`, the anti-clobber default names retired |
 | Database export | v6.6.0 | `--exportDb`, the library as a SQLite snapshot |
+| Machine-surface and write-path hardening | v6.6.1-v6.6.3 | the 2026-12-01 issue sweep: clean `--json` stdout, blank-selector refusals, parser edges, resume scoping, stripratings/flac2opus hardening, ingest/lyrics fixes, genreMap write-ahead undo |
 
 ## Open / parked
 
+- Open: retire `scripts/` in v6.8.0 (the 6.7.0 fold deprecated all nine
+  launchers; the package modes are the destination; aliases/cron migrate
+  first).
 - Parked: the spindle-threading measurement (tag-read worker scaling on
   network or spinning storage; serial is measured-correct on local disk).
 - Parked: the `--lyrics` USLT embedded-tag companion (sidecars won: they

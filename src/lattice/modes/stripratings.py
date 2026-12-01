@@ -52,7 +52,7 @@ from mutagen import File as MutagenFile
 from mutagen.apev2 import APEv2
 from mutagen.asf import ASF
 from mutagen.flac import FLAC
-from mutagen.id3 import ID3
+from mutagen.id3 import ID3, ID3NoHeaderError
 from mutagen.mp4 import MP4
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
@@ -445,6 +445,251 @@ def run_stripratings(
                         # planning pass planned: the two diverge when a file
                         # errors or loses its tags between passes.
                         "removed": applied_removals,
+                        "errors": write_errors,
+                    },
+                ),
+                end="",
+            )
+        if write_errors:
+            return 1
+    finally:
+        if log_fh is not None:
+            log_fh.close()
+
+    return 0
+
+
+# =====================================
+# Mode: Reconcile POPM rating bytes (rerate)
+# =====================================
+
+# DeaDBeeF byte -> foobar/WMP byte that both players read as the same stars.
+# The map is deliberately closed. DeaDBeeF writes ~stars*63.75 (2* -> 127,
+# 4* -> 254), but only those two have a byte both players agree on: 64 is a
+# fixpoint collision (DeaDBeeF 1* and foobar 2* share it, so no byte-only
+# rewrite can reconcile a DeaDBeeF 1*), and 190 has no byte that reads 3
+# stars in both players. Adding entries is NOT harmless; every candidate
+# needs verifying in both players first.
+RERATE_REMAP = {127: 64, 254: 196}
+
+
+def remap_popm(rating: int) -> int | None:
+    """The reconciled byte for a POPM rating byte, or None to leave it as is."""
+    return RERATE_REMAP.get(rating)
+
+
+def _popm_changes(tags, *, mutate: bool = False) -> list[tuple[str, int, int]]:
+    """Remappable POPM frames of a loaded ID3 tag, as (email, old, new). With
+    mutate=True the frames' rating bytes are rewritten in place. Shared by
+    the dry-run preview and the apply path so the two cannot diverge."""
+    changes: list[tuple[str, int, int]] = []
+    for popm in tags.getall("POPM"):
+        new = remap_popm(popm.rating)
+        if new is not None:
+            changes.append((getattr(popm, "email", ""), popm.rating, new))
+            if mutate:
+                popm.rating = new
+    return changes
+
+
+def rerate_file(
+    filepath: str, *, apply: bool = False
+) -> tuple[list[tuple[str, int, int]], str | None]:
+    """Read (apply=False) or rewrite (apply=True) the remappable POPM bytes
+    of one MP3. Returns (changes, error): changes as (email, old_byte,
+    new_byte), error as a reason string when the file could not be read or
+    written (in which case nothing changed on disk). Never raises."""
+    try:
+        tags = ID3(filepath)
+    except ID3NoHeaderError:
+        return [], None  # no ID3 tag, so no POPM to remap
+    except Exception as e:
+        return [], f"read failed: {e}"
+    changes = _popm_changes(tags, mutate=apply)
+    if changes and apply:
+        try:
+            # v2.3 + refreshed ID3v1, the same broad compatibility the retag
+            # convention uses.
+            tags.save(filepath, v2_version=3, v1=2)
+        except Exception as e:
+            return [], f"save failed: {e}"
+    return changes, None
+
+
+def run_rerate(
+    root,
+    *,
+    dry_run: bool = True,
+    log_path=None,
+    assume_yes: bool = False,
+    quiet: bool = False,
+    json_mode: bool = False,
+    _title: str = "lattice rerate - POPM Rating Reconciler",
+) -> int:
+    """Reconcile DeaDBeeF MP3 star ratings with foobar2000 by rewriting the
+    two disagreeing POPM bytes (127 -> 64, 254 -> 196; see RERATE_REMAP).
+    The package write mode behind `lattice --rerate` (the 6.7.0 fold of
+    scripts/rerate.py): MP3/POPM-only by contract, dry-run by default,
+    --apply performs, logged (default <root>/rerate.log), idempotent, and
+    foobar's canonical bytes plus MusicBee's are left alone. The remap keys
+    on the byte value alone (no POPM email filter), which is safe in a
+    DeaDBeeF/foobar-only library; check the preview for unexpected emails
+    before applying on a library tagged by other software. Returns 1 when
+    the root is unusable, the log is unopenable, or any file errored,
+    else 0."""
+    root = str(root)
+    if not os.path.isdir(root):
+        print(f"[!] Directory not found: {root}", file=sys.stderr)
+        return 1
+
+    if log_path is None:
+        log_path = os.path.join(root, "rerate.log")
+
+    if not quiet and not json_mode:
+        ui.print_header(f"{_title}{' [DRY RUN]' if dry_run else ''}")
+        print(f"Target: {root}")
+        print(f"Remap: {RERATE_REMAP}\n")
+
+    log_fh = None
+    if not dry_run:
+        try:
+            log_fh = open(log_path, "a", encoding="utf-8")
+        except OSError as e:
+            print(ui.error(f"cannot open log file {log_path}: {e}"), file=sys.stderr)
+            return 1
+
+    def log(msg: str) -> None:
+        if not json_mode:
+            ui.tqdm.write(msg)
+        if log_fh is not None:
+            ts = datetime.now().isoformat(timespec="seconds")
+            log_fh.write(f"[{ts}] {ui.color(msg, '')}\n")
+
+    try:
+        files: list[str] = []
+        for _r, dirpath, _dirs, filenames in iter_audio_dirs(root):
+            for fn in sorted(filenames):
+                if fn.lower().endswith(".mp3"):
+                    files.append(os.path.join(dirpath, fn))
+
+        if not files:
+            if json_mode:
+                print(
+                    json_summary(
+                        "rerate",
+                        root,
+                        dry_run,
+                        {"scanned": 0, "changed": 0, "errors": 0},
+                    ),
+                    end="",
+                )
+            else:
+                print(ui.success("No MP3 files found. Nothing to do."))
+            return 0
+
+        # One read pass builds the worklist for both faces: a dry run and an
+        # apply preview the same bytes.
+        worklist: list[tuple[str, list[tuple[str, int, int]]]] = []
+        scan_errors = 0
+        pbar = _make_pbar(len(files), ui.info("Scanning POPM frames"), quiet)
+        for path in files:
+            changes, error = rerate_file(path, apply=False)
+            if error:
+                scan_errors += 1
+                log(f"  [!] {os.path.relpath(path, root)}: {error}")
+            elif changes:
+                worklist.append((path, changes))
+            pbar.update(1)
+        pbar.close()
+
+        by_remap: dict[tuple[int, int], int] = {}
+        for _path, changes in worklist:
+            for _email, old, new in changes:
+                by_remap[(old, new)] = by_remap.get((old, new), 0) + 1
+
+        if not json_mode:
+            head = "[DRY RUN] " if dry_run else ""
+            print(
+                f"{head}{len(worklist)} MP3 file(s) carry remappable rating "
+                f"bytes under {root} ({scan_errors} unreadable)\n"
+            )
+            for path, changes in worklist:
+                rel = os.path.relpath(path, root)
+                for email, old, new in changes:
+                    print(f"  {rel}: {old} -> {new}  [{email}]")
+
+        if dry_run:
+            if json_mode:
+                print(
+                    json_summary(
+                        "rerate",
+                        root,
+                        True,
+                        {
+                            "scanned": len(files),
+                            "changed": len(worklist),
+                            "errors": scan_errors,
+                        },
+                    ),
+                    end="",
+                )
+                return 1 if scan_errors else 0
+            print("\nDry run: no files modified.")
+            # A dry run reports the same read errors the apply pass would: a
+            # preview claiming 0 errors on unreadable files lied (the M10
+            # contract from the script this mode folded).
+            return 1 if scan_errors else 0
+
+        if not assume_yes and not json_mode and sys.stdin.isatty():
+            try:
+                ans = (
+                    input(
+                        f"\nRewrite the POPM bytes in {len(worklist)} file(s)? [y/N] "
+                    )
+                    .strip()
+                    .lower()
+                )
+            except EOFError:
+                ans = ""
+            if ans not in ("y", "yes"):
+                log("Aborted by user; no files modified.")
+                return 0
+
+        log(f"Reconciling POPM bytes in {len(worklist)} file(s) under {root}")
+        changed = 0
+        write_errors = scan_errors
+        applied: dict[tuple[int, int], int] = {}
+        pbar = _make_pbar(len(worklist), ui.info("Rewriting ratings"), quiet)
+        for path, _planned in worklist:
+            rel = os.path.relpath(path, root)
+            changes, error = rerate_file(path, apply=True)
+            if error:
+                write_errors += 1
+                log(f"  [!] {rel}: {error}")
+                pbar.update(1)
+                continue
+            if not changes:
+                # The frames changed between the planning and write passes;
+                # the log must not claim a remap that never happened.
+                log(f"  {rel}: nothing remappable at write time (skipped)")
+                pbar.update(1)
+                continue
+            changed += 1
+            for email, old, new in changes:
+                log(f"  {rel}: {old} -> {new}  [{email}]")
+                applied[(old, new)] = applied.get((old, new), 0) + 1
+            pbar.update(1)
+        pbar.close()
+        log(f"-> rewrote {changed} file(s); {write_errors} error(s).")
+        if json_mode:
+            print(
+                json_summary(
+                    "rerate",
+                    root,
+                    False,
+                    {
+                        "scanned": len(files),
+                        "changed": changed,
                         "errors": write_errors,
                     },
                 ),

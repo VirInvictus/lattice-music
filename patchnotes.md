@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.7.0 (2026-12-01)
+
+The last three standalone scripts folded into the package as write modes, so PyPI, pipx, and PyInstaller users get the whole toolkit (issue #24; spec.md §4/§5/§6 amended before any code):
+
+- `--embedArt` (from `scripts/slipcover.py`, living in `modes/artwork.py` beside `--extractArt`): embeds each album folder's cover image into the folder's audio files that carry no embedded art; files that already have art are never touched. `--fetch` adds the iTunes Search API lookup for folders with no art at all (https-only URLs through a seam that validates the download is a real JPEG/PNG before anything is written) and embeds the fetched cover in the same run. Dry-run by default, `--apply` to write, logged to `<root>/embedart.log`, `--json` summary, TUI entry under ARTWORK.
+- `--flac2opus` (from `scripts/flac2opus.py`, new `modes/transcode.py`): converts FLAC files to same-stem Opus via ffmpeg (`--bitrate`, default 128k; `--workers` parallel pool), verifies the duration, copies tags and cover art with mutagen, and commits through a temp file + atomic replace before deleting the FLAC (`--keep-flac` keeps it). The 6.6.2 script hardening is the contract: a pre-existing same-stem `.opus` is skipped outright, failures clean only the temp file and keep the FLAC, and `REPLAYGAIN_*` keys are never copied. Requires ffmpeg (exit 2 without it). Dry-run by default, logged to `<root>/flac2opus.log`, `--json` summary, TUI entry under MAINTENANCE.
+- `--rerate` (from `scripts/rerate.py`, in `modes/stripratings.py` beside `--stripRatings`): rewrites exactly the two POPM bytes DeaDBeeF and foobar2000 read differently (127 -> 64, 254 -> 196), leaving foobar's canonical bytes, MusicBee's values, unrated files, and every non-MP3 alone. MP3/POPM-only by contract, idempotent, and the dry run reports the same read errors the apply pass would. Dry-run by default, logged to `<root>/rerate.log`, `--json` summary, TUI entry under MAINTENANCE.
+- All nine `scripts/` helpers are now launchers, and every one prints a deprecation line on stderr pointing at its mode. The directory retires in 6.8.0 (one deprecation cycle, so aliases and cron that hit the launchers keep working until then); the launchers keep their historical apply-by-default contracts unchanged.
+
 ## v6.6.3 (2026-12-01)
 
 genreMap's undo record is now written before the move it describes (issue #16):

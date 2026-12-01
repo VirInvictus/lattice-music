@@ -51,6 +51,12 @@ def __getattr__(name):
 
 
 def main() -> int:
+    print(
+        "[deprecated] scripts/apestrip.py is deprecated since lattice 6.7.0; "
+        "use `lattice --apestrip` instead (dry-run by default there, --apply "
+        "to write). The scripts/ directory retires in 6.8.0.",
+        file=sys.stderr,
+    )
     return _import_lattice().main()
 
 

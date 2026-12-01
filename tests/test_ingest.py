@@ -221,7 +221,7 @@ class IngestWiringTests(unittest.TestCase):
     def test_tui_entry_and_alias(self):
         sections = {name: items for name, items in tui._MAIN_SECTIONS if name}
         self.assertEqual(
-            sections["MAINTENANCE"][-1],
+            sections["MAINTENANCE"][-3],
             "Import ritual: stripRatings + genreMap + apestrip + clean (ingest)",
         )
         self.assertEqual(tui._MAIN_ALIASES["ingest"], (4, 9))

@@ -1,4 +1,4 @@
-lattice 6.6.3 - filesystem-first music library toolkit
+lattice 6.7.0 - filesystem-first music library toolkit
 
 usage: lattice MODE [ROOT] [options]
        lattice help MODE    full help for one mode
@@ -30,6 +30,8 @@ ARTWORK
                       the only mode whose default is to write; --dry-run
                       previews; --apply is silently ignored here)
   --missingArt        Report album folders with no cover art
+  --embedArt          Embed each folder's cover image into its audio files
+                      (write mode: dry-run by default, --apply writes)
   --auditArtQuality   Folder covers below a resolution floor
   --auditArtMismatch  Embedded art vs folder cover comparison
 
@@ -53,6 +55,10 @@ WRITE MODES (dry-run by default; --apply writes)
   --clean            Consolidate fragmented album folders
   --apestrip         Strip stray APEv2 tags from MP3s
   --stripRatings     Delete rating tags carrying a nonzero rating
+  --flac2opus        Convert FLAC files to Opus and retire the sources (write
+                     mode: dry-run by default, --apply converts)
+  --rerate           Reconcile DeaDBeeF MP3 POPM rating bytes with foobar2000
+                     (write mode: dry-run by default, --apply rewrites)
   --lyrics           Fetch synced .lrc lyrics from LRCLIB
   --retag            Rewrite genre tags on one album directory
   --genreTidy-build  Write the artist-to-genre authority map

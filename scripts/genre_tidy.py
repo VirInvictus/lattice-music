@@ -54,6 +54,12 @@ def __getattr__(name):
 
 
 def main() -> int:
+    print(
+        "[deprecated] scripts/genre_tidy.py is deprecated since lattice "
+        "6.7.0; use `lattice --genreTidy-build` / `--genreTidy-apply` "
+        "instead. The scripts/ directory retires in 6.8.0.",
+        file=sys.stderr,
+    )
     return _import_lattice().main()
 
 

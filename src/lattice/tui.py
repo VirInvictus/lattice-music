@@ -49,6 +49,7 @@ from lattice.modes.apestrip import run_apestrip
 from lattice.modes.artwork import (
     run_art_mismatch_audit,
     run_art_quality_audit,
+    run_embed_art,
     run_extract_art,
     run_missing_art,
 )
@@ -90,7 +91,8 @@ from lattice.modes.playlists import generate_playlist, run_check_playlists
 from lattice.modes.replaygain import run_replaygain
 from lattice.modes.retag import run_retag
 from lattice.modes.stats import run_stats
-from lattice.modes.stripratings import run_stripratings
+from lattice.modes.stripratings import run_rerate, run_stripratings
+from lattice.modes.transcode import run_flac2opus
 
 # Interactive report defaults are config.py's own names (the v6.5.0 report
 # discipline made the CLI print to stdout unless --output names a file, so
@@ -123,6 +125,7 @@ _MAIN_SECTIONS = [
             "Report missing art",
             "Audit art quality",
             "Audit art mismatch",
+            "Embed folder art (embedArt)",
         ],
     ),
     (
@@ -155,6 +158,8 @@ _MAIN_SECTIONS = [
             "Reorganize into Genre/Artist/Album (genreMap)",
             "Strip rating tags (stripRatings)",
             "Import ritual: stripRatings + genreMap + apestrip + clean (ingest)",
+            "Convert FLAC to Opus (flac2opus)",
+            "Reconcile POPM ratings (rerate)",
         ],
     ),
     (
@@ -241,6 +246,11 @@ _MAIN_ALIASES: dict[str, tuple | None] = {
     "strip": (4, 8),
     "stripratings": (4, 8),
     "ingest": (4, 9),
+    "embedart": (2, 4),
+    "embed_art": (2, 4),
+    "flac2opus": (4, 10),
+    "f2o": (4, 10),
+    "rerate": (4, 11),
     "settings": (5, 0),
     "config": (5, 0),
     "c": (5, 0),
@@ -1046,6 +1056,72 @@ def _menu_session() -> int:
                     apply=apply,
                     baseline=os.path.expanduser(baseline) if baseline else None,
                     allow_new_genre=new_genre,
+                    quiet=False,
+                )
+
+            elif result == (2, 4):
+                # Write mode: the ask_yn gates mirror the stripRatings shape;
+                # the mode's own TTY prompt is suppressed by assume_yes
+                # inside the capture.
+                if len(roots) != 1:
+                    notify(
+                        "The embedArt mode needs exactly one library root; "
+                        f"{len(roots)} are configured (library_roots)."
+                    )
+                    continue
+                fetch = ask_yn("Fetch missing covers from iTunes? (y/N)")
+                apply = ask_yn(
+                    "APPLY the art embed now? No = dry-run preview only (y/N)"
+                )
+                run_with_capture(
+                    "Embed folder art (embedArt)",
+                    run_embed_art,
+                    roots[0],
+                    dry_run=not apply,
+                    fetch=fetch,
+                    assume_yes=True,
+                    quiet=False,
+                )
+
+            elif result == (4, 10):
+                if len(roots) != 1:
+                    notify(
+                        "The flac2opus mode needs exactly one library root; "
+                        f"{len(roots)} are configured (library_roots)."
+                    )
+                    continue
+                bitrate = prompt_int("Opus bitrate in kbps", 128)
+                keep = ask_yn("Keep the original FLAC after conversion? (y/N)")
+                apply = ask_yn(
+                    "APPLY the conversion now? No = dry-run preview only (y/N)"
+                )
+                run_with_capture(
+                    "Convert FLAC to Opus (flac2opus)",
+                    run_flac2opus,
+                    roots[0],
+                    dry_run=not apply,
+                    bitrate=bitrate,
+                    keep_flac=keep,
+                    assume_yes=True,
+                    quiet=False,
+                )
+
+            elif result == (4, 11):
+                if len(roots) != 1:
+                    notify(
+                        "The rerate mode needs exactly one library root; "
+                        f"{len(roots)} are configured (library_roots)."
+                    )
+                    continue
+                apply = ask_yn(
+                    "APPLY the POPM remap now? No = dry-run preview only (y/N)"
+                )
+                run_with_capture(
+                    "Reconcile POPM ratings (rerate)",
+                    run_rerate,
+                    roots[0],
+                    dry_run=not apply,
+                    assume_yes=True,
                     quiet=False,
                 )
         except CancelledError:

@@ -9,6 +9,7 @@ from lattice.modes.apestrip import run_apestrip
 from lattice.modes.artwork import (
     run_art_mismatch_audit,
     run_art_quality_audit,
+    run_embed_art,
     run_extract_art,
     run_missing_art,
 )
@@ -56,7 +57,8 @@ from lattice.modes.playlists import (
 from lattice.modes.replaygain import run_replaygain
 from lattice.modes.retag import run_retag
 from lattice.modes.stats import run_stats
-from lattice.modes.stripratings import run_stripratings
+from lattice.modes.stripratings import run_rerate, run_stripratings
+from lattice.modes.transcode import run_flac2opus
 from lattice.tui import interactive_menu
 
 # Mode-flag dests that accept --where: the scanner-driven exports, the
@@ -104,6 +106,9 @@ _JSON_MODES = frozenset(
         "retag",
         "genre_tidy_apply",
         "genre_map",
+        "embed_art",
+        "flac2opus",
+        "rerate",
     }
 )
 
@@ -180,6 +185,9 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--clean", action="store_true")
     group.add_argument("--apestrip", action="store_true")
     group.add_argument("--stripRatings", dest="stripratings", action="store_true")
+    group.add_argument("--embedArt", dest="embed_art", action="store_true")
+    group.add_argument("--flac2opus", dest="flac2opus", action="store_true")
+    group.add_argument("--rerate", action="store_true")
     group.add_argument("--lyrics", action="store_true")
     group.add_argument("--replayGain", dest="replaygain", action="store_true")
     group.add_argument("--retag", action="store_true")
@@ -208,6 +216,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--threads", type=int, default=1)
     p.add_argument("--skip-tagged", action="store_true")
+    p.add_argument("--fetch", action="store_true")
+    p.add_argument("--bitrate", type=int, default=128, metavar="KBPS")
+    p.add_argument("--keep-flac", dest="keep_flac", action="store_true")
     p.add_argument("--prefer", choices=["flac", "ffmpeg"], default="flac")
     p.add_argument("--quiet", action="store_true")
     p.add_argument("--json", action="store_true")
@@ -739,6 +750,9 @@ def main(argv: list[str] | None = None) -> int:
             args.clean
             or args.apestrip
             or args.stripratings
+            or args.embed_art
+            or args.flac2opus
+            or args.rerate
             or args.lyrics
             or args.replaygain
             or args.genre_tidy_build
@@ -776,6 +790,30 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if args.stripratings:
                 return run_stripratings(
+                    root[0],
+                    dry_run=dry_run,
+                    quiet=args.quiet,
+                    json_mode=args.json,
+                )
+            if args.embed_art:
+                return run_embed_art(
+                    root[0],
+                    dry_run=dry_run,
+                    fetch=args.fetch,
+                    quiet=args.quiet,
+                    json_mode=args.json,
+                )
+            if args.flac2opus:
+                return run_flac2opus(
+                    root[0],
+                    dry_run=dry_run,
+                    bitrate=args.bitrate,
+                    keep_flac=args.keep_flac,
+                    quiet=args.quiet,
+                    json_mode=args.json,
+                )
+            if args.rerate:
+                return run_rerate(
                     root[0],
                     dry_run=dry_run,
                     quiet=args.quiet,
