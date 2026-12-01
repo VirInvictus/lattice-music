@@ -1,5 +1,9 @@
 # lattice-music Patch Notes
 
+## 2026-12-01 (no version bump: sweep close-out)
+
+- roadmap.md: the scripts/ retirement line no longer names a version. The 6.7.0 deprecation decision was "one cycle, retirement after aliases/cron are migrated", so the retirement lands in whatever release follows that migration; v6.8.0 shipped as the performance and adoption release with scripts/ untouched.
+
 ## v6.8.0 (2026-12-01)
 
 The large-library performance pass and the vir-tui adoption (issue #23), plus the vir-tui floor bump the companion sweep filed (issue #25):

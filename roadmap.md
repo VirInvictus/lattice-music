@@ -26,9 +26,10 @@
 
 ## Open / parked
 
-- Open: retire `scripts/` in v6.8.0 (the 6.7.0 fold deprecated all nine
-  launchers; the package modes are the destination; aliases/cron migrate
-  first).
+- Open: retire `scripts/` once the aliases/cron that hit the launchers are
+  migrated to the `lattice --*` modes (deprecated with loud stderr lines
+  since 6.7.0; the retirement release is whatever comes after that
+  migration, not a named version).
 - Parked: the spindle-threading measurement (tag-read worker scaling on
   network or spinning storage; serial is measured-correct on local disk).
 - Parked: the `--lyrics` USLT embedded-tag companion (sidecars won: they
