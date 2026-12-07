@@ -25,7 +25,7 @@ A CLI/TUI toolkit for music collectors who manage their own libraries. lattice-m
 - [Features](#features) · [Sample output](#sample-output)
 - [Installation](#installation) · [Requirements](#requirements)
 - [Usage](#usage)
-- [Library health digest](#library-health-digest) · [Machine output](#machine-output) · [The `--where` selector](#the---where-selector)
+- [Library health digest](#library-health-digest) · [Machine output](#machine-output---json---output-----fail-on-findings) · [The `--where` selector](#the---where-selector)
 - Modes: [Write modes](#write-modes) · [Importing new music](#importing-new-music-the-circuit) · [AI library export](#ai-library-export) · [Genre wings](#genre-wings) · [Multi-root scanning](#multi-root-scanning) · [Integrity checks](#integrity-checks) · [Library statistics](#library-statistics) · [Cover art extraction](#cover-art-extraction) · [Color output](#color-output) · [Supported formats](#supported-formats)
 - [Architecture](#architecture)
 - [Help](#help)
