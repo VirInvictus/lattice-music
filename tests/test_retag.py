@@ -1,15 +1,20 @@
+import contextlib
+import io
+import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # The genre rewriter lives in the package (the 6.0.0 fold of scripts/retag.py,
 # now a launcher). It writes tags, so it is exercised against copies of the
 # committed fixture files. The .flac case covers the shared Vorbis branch
 # (.flac/.ogg/.opus); the .mp3 case locks in the v4.6.0 "deadbeef trap" fix.
 # (.m4a/MP4 has no fixture and is not covered here.)
+from lattice import cli
 from lattice.modes import retag
 
 from mutagen.apev2 import APENoHeaderError, APEv2
@@ -371,3 +376,54 @@ class StripJunkTests(unittest.TestCase):
         rc, _out, _err = self._run_main([os.path.dirname(self.path), "--strip-junk"])
         self.assertEqual(rc, 0)
         self.assertIsNone(self._findings())
+
+    def _run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(list(args))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_strip_junk_write_failure_reaches_exit_status_and_log(self):
+        self._seed()
+        before = Path(self.path).read_bytes()
+        with patch.object(
+            ID3, "save", side_effect=PermissionError("fixture cannot write")
+        ):
+            rc, out, err = self._run_cli(
+                "--retag", self._tmp.name, "--strip-junk", "--apply", "--json"
+            )
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out)["counts"]["rc"], 1)
+        self.assertIn("fixture cannot write", err)
+        log = (Path(self._tmp.name) / "retag.log").read_text()
+        self.assertIn("failed track.mp3", log)
+        self.assertIn("1 file(s) failed", log)
+        self.assertEqual(Path(self.path).read_bytes(), before)
+
+    def test_strip_junk_dry_run_and_apply_keep_nonstandard_only_frames(self):
+        from mutagen.id3 import TCMP
+
+        tags = ID3(self.path, translate=False)
+        tags.add(TCMP(encoding=3, text="1"))
+        tags.save(self.path)
+        self.assertEqual(
+            self._findings(), {"obsolete": [], "garbage": [], "nonstandard": ["TCMP"]}
+        )
+        before = Path(self.path).read_bytes()
+        dry_rc, dry, _ = self._run_cli("--retag", self._tmp.name, "--strip-junk")
+        apply_rc, applied, _ = self._run_cli(
+            "--retag", self._tmp.name, "--strip-junk", "--apply"
+        )
+        self.assertEqual((dry_rc, apply_rc), (0, 0))
+        self.assertIn("would strip 0 file(s).  1 unchanged.", dry)
+        self.assertIn("stripped 0 file(s).  1 unchanged.", applied)
+        self.assertNotIn("would strip track.mp3", dry)
+        self.assertEqual(Path(self.path).read_bytes(), before)
+
+    def test_retag_missing_directory_is_a_usage_error(self):
+        missing = str(Path(self._tmp.name) / "nonexistent")
+        rc, out, err = self._run_cli("--retag", missing, "Ambient")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn(missing, err)
+        self.assertEqual(len(err.splitlines()), 1)

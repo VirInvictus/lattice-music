@@ -406,6 +406,12 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
+            if not os.path.isdir(args.pos_root):
+                print(
+                    f"error: library root does not exist: {args.pos_root}",
+                    file=sys.stderr,
+                )
+                return 2
             return run_retag(
                 args.pos_root,
                 args.retag_genres,

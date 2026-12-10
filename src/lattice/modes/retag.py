@@ -311,8 +311,13 @@ def run_junk_strip(target_dir: str, *, dry_run: bool, log) -> int:
             from lattice.modes.audit import audit_id3_junk
 
             findings = audit_id3_junk(filepath)
-            if findings:
-                log(f"  would strip {f}: {', '.join(sorted(findings))}")
+            junk_classes = sorted(
+                kind
+                for kind, frames in (findings or {}).items()
+                if frames and kind != "nonstandard"
+            )
+            if junk_classes:
+                log(f"  would strip {f}: {', '.join(junk_classes)}")
                 updated += 1
             else:
                 unchanged += 1
@@ -324,9 +329,13 @@ def run_junk_strip(target_dir: str, *, dry_run: bool, log) -> int:
                 ui.error(f"error: {filepath}: {e}"),
                 file=sys.stderr,
             )
+            log(f"  failed {f}: could not strip junk frames")
             failed += 1
             continue
-        if changed:
+        if summary == "error":
+            log(f"  failed {f}: could not strip junk frames")
+            failed += 1
+        elif changed:
             log(f"  stripped {f}: {summary}")
             updated += 1
         else:
