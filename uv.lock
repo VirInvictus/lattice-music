@@ -31,7 +31,7 @@ wheels = [
 
 [[package]]
 name = "lattice-music"
-version = "6.8.1"
+version = "6.8.2"
 source = { editable = "." }
 dependencies = [
     { name = "mutagen" },

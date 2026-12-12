@@ -1,5 +1,13 @@
 # lattice-music Patch Notes
 
+## v6.8.2 (2026-12-12): Make retag previews and write results agree
+
+- Report junk-frame write failures in the log and JSON, and exit 1 instead of counting those files as unchanged.
+- Preserve report-only nonstandard ID3 frames, even when their text is blank, in both preview and apply.
+- Expand a quoted home path before checking the retag directory and placing its log. Missing directories exit 2 with one stderr message.
+
+Thanks to @amroquqa99-art for the original retag fixes in #60.
+
 ## v6.8.1 (2026-12-01)
 
 vir-tui floor raised to `>=2.6.0` on Brandon's word, so the hacker theme is a supported surface for every lattice user: `VIR_TUI_THEME=hacker` styles the CLI formatters and the curses TUI's glyphs natively through vir-tui (no lattice-side code or flag; the environment variable is vir-tui's own mechanism). Targeted `uv lock --upgrade-package vir-tui`; the suite is green against the resolved 2.6.0.

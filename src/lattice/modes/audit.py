@@ -2261,6 +2261,7 @@ def audit_id3_junk(path: str) -> dict[str, list[str]] | None:
             findings["obsolete"].append(key)
         elif base in _NONSTANDARD_ID3_FRAMES:
             findings["nonstandard"].append(key)
+            continue
         for frame in tags.getall(key):
             text = getattr(frame, "text", None)
             if text is not None:
