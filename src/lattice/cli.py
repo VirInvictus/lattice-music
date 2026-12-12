@@ -406,18 +406,19 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            if not os.path.isdir(args.pos_root):
+            target_dir = os.path.abspath(os.path.expanduser(args.pos_root))
+            if not os.path.isdir(target_dir):
                 print(
-                    f"error: library root does not exist: {args.pos_root}",
+                    f"error: library root does not exist: {target_dir}",
                     file=sys.stderr,
                 )
                 return 2
             return run_retag(
-                args.pos_root,
+                target_dir,
                 args.retag_genres,
                 dry_run=args.dry_run or not args.apply,
                 strip_junk=args.strip_junk,
-                log_path=os.path.join(args.pos_root, "retag.log"),
+                log_path=os.path.join(target_dir, "retag.log"),
                 quiet=args.quiet,
                 json_mode=args.json,
             )

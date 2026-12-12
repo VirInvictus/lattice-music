@@ -217,14 +217,17 @@ def strip_junk_frames(filepath: str) -> tuple[bool, str]:
         from lattice.modes.audit import audit_id3_junk
 
         findings = audit_id3_junk(filepath)
-        if not findings:
+        if not findings or not (findings.get("obsolete") or findings.get("garbage")):
             return False, ""
+        report_only = set(findings.get("nonstandard", ()))
         tags = ID3(filepath, translate=False)
         if not len(tags):
             return False, ""
         before = sorted(tags.keys())
         tags.update_to_v24()
         for key in list(tags.keys()):
+            if key in report_only:
+                continue
             frames = tags.getall(key)
             values = [
                 str(v) for fr in frames for v in (getattr(fr, "text", None) or [])
@@ -312,9 +315,7 @@ def run_junk_strip(target_dir: str, *, dry_run: bool, log) -> int:
 
             findings = audit_id3_junk(filepath)
             junk_classes = sorted(
-                kind
-                for kind, frames in (findings or {}).items()
-                if frames and kind != "nonstandard"
+                kind for kind in ("garbage", "obsolete") if (findings or {}).get(kind)
             )
             if junk_classes:
                 log(f"  would strip {f}: {', '.join(junk_classes)}")

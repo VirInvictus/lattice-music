@@ -420,6 +420,47 @@ class StripJunkTests(unittest.TestCase):
         self.assertNotIn("would strip track.mp3", dry)
         self.assertEqual(Path(self.path).read_bytes(), before)
 
+    def test_strip_junk_keeps_blank_nonstandard_frames_in_preview_and_apply(self):
+        from mutagen.id3 import TCMP
+
+        tags = ID3(self.path, translate=False)
+        tags.add(TCMP(encoding=3, text=" "))
+        tags.save(self.path)
+        before = Path(self.path).read_bytes()
+        dry_rc, dry, _ = self._run_cli("--retag", self._tmp.name, "--strip-junk")
+        apply_rc, applied, _ = self._run_cli(
+            "--retag", self._tmp.name, "--strip-junk", "--apply"
+        )
+        self.assertEqual((dry_rc, apply_rc), (0, 0))
+        self.assertIn("would strip 0 file(s).  1 unchanged.", dry)
+        self.assertIn("stripped 0 file(s).  1 unchanged.", applied)
+        self.assertEqual(Path(self.path).read_bytes(), before)
+
+    def test_strip_junk_keeps_blank_nonstandard_frames_when_stripping_other_junk(self):
+        from mutagen.id3 import TCMP
+
+        self._seed()
+        tags = ID3(self.path, translate=False)
+        tags.add(TCMP(encoding=3, text=" "))
+        tags.save(self.path, v2_version=3)
+        self.assertTrue(self._findings()["obsolete"])
+        dry_rc, dry, _ = self._run_cli("--retag", self._tmp.name, "--strip-junk")
+        apply_rc, applied, _ = self._run_cli(
+            "--retag", self._tmp.name, "--strip-junk", "--apply"
+        )
+        self.assertEqual((dry_rc, apply_rc), (0, 0))
+        self.assertIn("would strip 1 file(s).", dry)
+        self.assertIn("stripped 1 file(s).", applied)
+        tags = ID3(self.path, translate=False)
+        self.assertTrue(tags.getall("TCMP"))
+        self.assertFalse(tags.getall("TYER"))
+
+    def test_retag_expands_quoted_home_and_places_log_in_expanded_path(self):
+        with patch.dict(os.environ, {"HOME": self._tmp.name}):
+            rc, _, err = self._run_cli("--retag", "~", "--strip-junk")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertTrue((Path(self._tmp.name) / "retag.log").is_file())
+
     def test_retag_missing_directory_is_a_usage_error(self):
         missing = str(Path(self._tmp.name) / "nonexistent")
         rc, out, err = self._run_cli("--retag", missing, "Ambient")
