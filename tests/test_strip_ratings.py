@@ -401,6 +401,55 @@ class StripRatingsHardeningTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_ancestor_of_protected_library_refuses_before_writing(self):
+        protected = self.root / "Music"
+        protected.mkdir()
+        track = protected / "track.mp3"
+        shutil.copy(MP3_SRC, track)
+        before = track.read_bytes()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = run_stripratings(
+                self.root, dry_run=False, quiet=True, protected_roots=[str(protected)]
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn("rating-protected root", err.getvalue())
+        self.assertEqual(track.read_bytes(), before)
+        self.assertFalse((self.root / "stripratings.log").exists())
+
+    def test_linked_audio_in_a_protected_library_is_refused(self):
+        protected = self.root / "Music"
+        protected.mkdir()
+        track = protected / "track.mp3"
+        shutil.copy(MP3_SRC, track)
+        before = track.read_bytes()
+        inbox = self.root / "Incoming"
+        inbox.mkdir()
+        (inbox / "track.mp3").symlink_to(track)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = run_stripratings(
+                inbox, dry_run=False, quiet=True, protected_roots=[str(protected)]
+            )
+        self.assertEqual(rc, 2)
+        self.assertIn(str(track), err.getvalue())
+        self.assertEqual(track.read_bytes(), before)
+
+    def test_error_only_scan_is_quiet_fails_and_never_prompts(self):
+        track = self.root / "bad.flac"
+        track.write_bytes(b"unreadable tags")
+        for dry_run in (False, True):
+            with (
+                self.subTest(dry_run=dry_run),
+                mock.patch.object(stripratings.sys.stdin, "isatty", return_value=True),
+                mock.patch.object(stripratings, "confirm") as confirm,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                rc = run_stripratings(
+                    self.root, dry_run=dry_run, quiet=True, protected_roots=[]
+                )
+                self.assertEqual(rc, 1)
+                self.assertEqual(out.getvalue(), "")
+                confirm.assert_not_called()
+
     def test_symlink_into_protected_root_refuses(self):
         prot = self.root / "ProtectedMusic"
         prot.mkdir()

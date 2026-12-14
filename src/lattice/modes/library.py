@@ -605,6 +605,7 @@ def diff_snapshot(
     output_file: str,
     *,
     quiet: bool = False,
+    _baseline_rows: dict[str, dict] | None = None,
 ) -> int:
     """Replay a snapshot against the current tree: MOVED (same size+mtime at
     a new path), RETAGGED (same path, changed tag fields, with old -> new per
@@ -621,7 +622,9 @@ def diff_snapshot(
     current = _snapshot_rows(roots, pbar, audio_dirs=audio_dirs)
     pbar.close()
 
-    baseline = _load_snapshot(snapshot_file)
+    baseline = (
+        _baseline_rows if _baseline_rows is not None else _load_snapshot(snapshot_file)
+    )
     if baseline is None:
         print(
             f"error: {snapshot_file} is not a lattice snapshot (missing the "

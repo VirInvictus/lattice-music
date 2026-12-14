@@ -117,8 +117,83 @@ class IngestStripStageTests(unittest.TestCase):
         self.assertEqual(clean, [])
         self.assertFalse((self.root / "Unfiltered" / "stripratings.log").exists())
 
+    def test_custom_staging_inside_a_protected_root(self):
+        (self.root / "Unfiltered").rename(self.root / "Incoming")
+        with mock.patch(
+            "lattice.config.get_rating_protected_roots", return_value=[str(self.root)]
+        ):
+            rc, _out = _main(
+                ["--ingest", str(self.root), "--apply", "--staging", "Incoming"]
+            )
+        rated, clean = self._rating_states()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(rated), 1)
+        self.assertIn("Art", rated[0].parts)
+        self.assertEqual(len(clean), 1)
+        self.assertTrue((self.root / "Incoming" / "stripratings.log").exists())
+
+    def test_staging_audio_link_cannot_reach_filed_ratings(self):
+        filed = self.root / "Art" / "Album" / "01.flac"
+        before = filed.read_bytes()
+        link = self.root / "Unfiltered" / "New" / "Album" / "02.flac"
+        link.symlink_to(filed)
+        with (
+            mock.patch.object(ingest_mod, "run_genremap", return_value=0),
+            mock.patch.object(ingest_mod, "run_apestrip", return_value=0),
+            mock.patch.object(ingest_mod, "run_clean", return_value=0),
+            mock.patch.object(ingest_mod, "run_health", return_value=0),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(run_ingest(self.root, apply=True, quiet=True), 1)
+        self.assertEqual(filed.read_bytes(), before)
+
 
 class IngestApplyTests(_Tree):
+    def test_invalid_staging_refuses_before_any_stage(self):
+        (self.root / "Elsewhere").symlink_to(
+            self.root / "Art", target_is_directory=True
+        )
+        for staging in (".", "../sibling", str(self.root), "Art/Album", "Elsewhere"):
+            with (
+                self.subTest(staging=staging),
+                mock.patch.object(ingest_mod, "run_stripratings") as strip,
+                mock.patch.object(ingest_mod, "run_genremap") as genremap,
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                rc = run_ingest(self.root, apply=True, staging=staging, quiet=True)
+                self.assertEqual(rc, 2)
+                self.assertIn("--staging", err.getvalue())
+                strip.assert_not_called()
+                genremap.assert_not_called()
+        self.assertFalse((self.root / "ingest_summary.txt").exists())
+
+    def test_invalid_snapshot_refuses_before_any_stage(self):
+        malformed = self.root / "broken.tsv"
+        malformed.write_bytes(b"\xff")
+        for baseline in (self.root / "missing.tsv", malformed):
+            with (
+                self.subTest(baseline=baseline),
+                mock.patch.object(ingest_mod, "run_genremap") as genremap,
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                rc = run_ingest(
+                    self.root, apply=True, snapshot=str(baseline), quiet=True
+                )
+                self.assertEqual(rc, 2)
+                self.assertIn(str(baseline), err.getvalue())
+                genremap.assert_not_called()
+        self.assertFalse((self.root / "ingest_summary.txt").exists())
+
+    def test_failed_snapshot_diff_reaches_ingest_exit_status(self):
+        baseline = Path(self._tmp.name) / "before.tsv"
+        rc, _out = _main(["--snapshot", "--output", str(baseline), str(self.root)])
+        self.assertEqual(rc, 0)
+        with mock.patch.object(ingest_mod, "diff_snapshot", return_value=2):
+            rc, _out = _main(["--ingest", str(self.root), "--baseline", str(baseline)])
+        self.assertEqual(rc, 1)
+        summary = (self.root / "ingest_summary.txt").read_text()
+        self.assertIn("snapshot diff: exit 2", summary)
+
     def test_apply_runs_the_stages_and_the_digest(self):
         rc, _out = _main(["--ingest", str(self.root), "--apply"])
         self.assertEqual(rc, 0)
@@ -288,6 +363,7 @@ class IngestJsonModeTests(_Tree):
         with contextlib.ExitStack() as stack:
             for p in self._patched_stages(health):
                 stack.enter_context(p)
+            clean = ingest_mod.run_clean
             stack.enter_context(contextlib.redirect_stdout(buf))
             rc = run_ingest(self.root, apply=True, quiet=True, json_mode=True)
         doc = json.loads(buf.getvalue())
@@ -296,6 +372,7 @@ class IngestJsonModeTests(_Tree):
         self.assertEqual(
             health.call_args.kwargs.get("layout"), "{genre}/{artist}/{album}"
         )
+        self.assertEqual(clean.call_args.kwargs["layout"], "{genre}/{artist}/{album}")
 
     def test_declined_genremap_keeps_the_plain_layout(self):
         health = mock.MagicMock(return_value=0)
@@ -306,10 +383,12 @@ class IngestJsonModeTests(_Tree):
         with contextlib.ExitStack() as stack:
             for p in self._patched_stages(health, confirm_side_effect=declining):
                 stack.enter_context(p)
+            clean = ingest_mod.run_clean
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             rc = run_ingest(self.root, apply=True, quiet=True)
         self.assertEqual(rc, 0)
         self.assertEqual(health.call_args.kwargs.get("layout"), "{artist}/{album}")
+        self.assertEqual(clean.call_args.kwargs["layout"], "{artist}/{album}")
 
 
 if __name__ == "__main__":

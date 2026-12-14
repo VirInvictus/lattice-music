@@ -942,10 +942,10 @@ MODES = MODES + (
         "counts and zero shells show nothing. Same sources get_all_tags "
         "decodes, so a stripped file reads back rating-less. Genre, comments, "
         "covers, and every non-rating tag survive. Stage one of --ingest, "
-        "which runs it over the staging inbox only. --apply refuses any tree "
-        "under a config rating_protected_roots entry (a hand-rated library "
-        "is exactly what the flag exists to protect); the staging inbox "
-        "inside a protected tree stays strippable. "
+        "which runs it over the staging inbox only. --apply refuses to scan "
+        "roots that overlap a rating_protected_roots entry and refuses audio "
+        "links that resolve into a protected tree. The staging inbox inside "
+        "a protected tree stays strippable. "
         "Write mode: dry-run by default, logged to <root>/stripratings.log.",
         usage="lattice --stripRatings ROOT [--apply]",
         example="lattice --stripRatings ~/Downloads/Nicotine/Completed --apply",
@@ -1167,11 +1167,12 @@ MODES = MODES + (
         "apestrip, then clean --all, then the post-state health digest. "
         "Each stage keeps its own dry-run/apply contract and log, confirmed "
         "per stage; a declined stage is recorded and skipped, never fatal (stages confirm on a TTY and auto-proceed when stdin is not one). "
-        "One summary file points into the per-stage logs; --baseline adds a "
-        "diff report against a pre-import snapshot. Sequencing only, no new "
+        "Clean and the health digest use the genre-first layout after an applied "
+        "genreMap stage succeeds. One summary file points into the per-stage "
+        "logs. --baseline is validated before any stage runs and adds an after-diff. Sequencing only, no new "
         "write verb.",
         usage="lattice --ingest ROOT [--apply] [--baseline SNAPSHOT]",
-        example="lattice --ingest ~/Music/incoming --baseline before.tsv --dry-run",
+        example="lattice --ingest ~/Music --staging Incoming --baseline before.tsv --dry-run",
         shared=("root_one", "json", "apply", "dry_run", "quiet"),
         own=(
             Opt(
@@ -1184,8 +1185,8 @@ MODES = MODES + (
             Opt(
                 "staging",
                 "--staging DIR",
-                "Staging-inbox name passed through to the genreMap stage "
-                "(default 'Unfiltered'; an empty string disables it).",
+                "Name of a top-level inbox directory directly under ROOT. "
+                "Symlink inboxes are refused. Default 'Unfiltered'; an empty string disables it.",
             ),
             Opt(
                 "allow_new_genre",

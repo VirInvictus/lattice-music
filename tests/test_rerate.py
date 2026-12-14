@@ -3,11 +3,15 @@ scripts/rerate.py, now a launcher). The brain is modes/stripratings.py's
 rerate section: the fixed, measured REMAP (127 -> 64, 254 -> 196), MP3/POPM
 only, idempotent, exercised against a copy of the committed fixture MP3."""
 
+import contextlib
+import io
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from mutagen.id3 import ID3, ID3NoHeaderError, POPM
 
@@ -153,6 +157,17 @@ class RunRerateTests(unittest.TestCase):
     def test_clean_run_exits_zero(self):
         self._mp3("a.mp3", 254)
         self.assertEqual(run_rerate(self.root, dry_run=False, quiet=True), 0)
+
+    def test_already_compatible_mp3_needs_no_confirmation(self):
+        self._mp3("a.mp3", 64)
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch("lattice.modes.stripratings.confirm") as confirm,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(run_rerate(self.root, dry_run=False, quiet=True), 0)
+        confirm.assert_not_called()
+        self.assertEqual(out.getvalue(), "")
 
     def test_hidden_dirs_are_pruned(self):
         # RR3: .testing/ album copies (and any dot-dir) must not be touched.

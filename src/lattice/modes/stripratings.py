@@ -47,6 +47,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 from mutagen import File as MutagenFile
 from mutagen.apev2 import APEv2
@@ -244,6 +245,25 @@ def strip_ratings_from_file(path: str, apply: bool = False) -> FilePlan:
     return fp
 
 
+def _rating_target_error(
+    target: Path, protected_roots: list[Path], staging_inbox: Path | None
+) -> str | None:
+    from lattice.modes.foldermap import STAGING_DIR
+
+    if staging_inbox is not None and not target.is_relative_to(staging_inbox):
+        return f"{target} resolves outside the staging inbox {staging_inbox}"
+    for protected in protected_roots:
+        if not (target.is_relative_to(protected) or protected.is_relative_to(target)):
+            continue
+        if protected != target and target.is_relative_to(protected):
+            if STAGING_DIR in target.relative_to(protected).parts:
+                continue
+            if staging_inbox is not None and staging_inbox.parent == protected:
+                continue
+        return f"{target} overlaps rating-protected root {protected} (config rating_protected_roots)"
+    return None
+
+
 def run_stripratings(
     root,
     *,
@@ -253,6 +273,7 @@ def run_stripratings(
     quiet: bool = False,
     json_mode: bool = False,
     protected_roots: list[str] | None = None,
+    _staging_inbox: Path | None = None,
     _title: str = "lattice stripRatings - Rating Tag Stripper",
 ) -> int:
     """Run the rating strip over one directory tree.
@@ -275,39 +296,37 @@ def run_stripratings(
     that is where the ritual strips by design. Dry-run previews are never
     blocked: seeing what a strip WOULD do is always safe.
     """
-    root = str(root)
+    root = os.path.expanduser(str(root))
+    protected_paths: list[Path] = []
     if not dry_run:
         from lattice.config import get_rating_protected_roots
-        from lattice.modes.foldermap import STAGING_DIR
 
         if protected_roots is None:
             protected_roots = get_rating_protected_roots()
-        # realpath on both sides: abspath leaves symlinks unresolved, so a
-        # link pointing into a protected library used to bypass the guard
-        # entirely and strip the owner's hand ratings through it.
-        root_real = os.path.realpath(os.path.expanduser(root))
-        for protected in protected_roots:
-            prot_real = os.path.realpath(os.path.expanduser(protected))
-            if root_real == prot_real or root_real.startswith(prot_real + os.sep):
-                rel_parts = os.path.relpath(root_real, prot_real).split(os.sep)
-                if STAGING_DIR not in rel_parts:
-                    print(
-                        f"error: refusing --apply: {root_real} is under the "
-                        f"rating-protected root {prot_real} "
-                        "(config rating_protected_roots); a library this "
-                        "guarded may carry its owner's own hand ratings in "
-                        "its tags. Dry-run previews still work; the staging "
-                        f"inbox ({STAGING_DIR}/) inside a protected tree "
-                        "stays strippable; edit rating_protected_roots in "
-                        "~/.config/lattice/config.json to change it.",
-                        file=sys.stderr,
-                    )
-                    return 2
-                break
+        protected_paths = [
+            Path(os.path.realpath(os.path.expanduser(path))) for path in protected_roots
+        ]
+        if reason := _rating_target_error(
+            Path(os.path.realpath(root)), protected_paths, _staging_inbox
+        ):
+            print(f"error: refusing --apply: {reason}", file=sys.stderr)
+            return 2
 
     if not os.path.isdir(root):
         print(f"[!] Directory not found: {root}", file=sys.stderr)
         return 1
+
+    files = _iter_files(root)
+    check_targets = not dry_run and (
+        bool(protected_paths) or _staging_inbox is not None
+    )
+    if check_targets:
+        for path in files:
+            if reason := _rating_target_error(
+                Path(os.path.realpath(path)), protected_paths, _staging_inbox
+            ):
+                print(f"error: refusing --apply: {reason}", file=sys.stderr)
+                return 2
 
     if log_path is None:
         log_path = os.path.join(root, "stripratings.log")
@@ -325,14 +344,13 @@ def run_stripratings(
             return 1
 
     def log(msg: str) -> None:
-        if not json_mode:
+        if not quiet and not json_mode:
             ui.tqdm.write(msg)
         if log_fh is not None:
             ts = datetime.now().isoformat(timespec="seconds")
             log_fh.write(f"[{ts}] {ui.color(msg, '')}\n")
 
     try:
-        files = _iter_files(root)
         worklist: list[FilePlan] = []
         pbar = _make_pbar(len(files), ui.info("Scanning tags"), quiet)
         for path in files:
@@ -357,12 +375,12 @@ def run_stripratings(
                     ),
                     end="",
                 )
-            else:
+            elif not quiet:
                 print(ui.success("No rating tags found. Nothing to do."))
             return 0
 
         head = "[DRY RUN] " if dry_run else ""
-        if not json_mode:
+        if not quiet and not json_mode:
             print(
                 f"{head}Rating tags found in {len(rated)} file(s) under {root}"
                 f" ({total_removals} tag(s), {errors} unreadable)\n"
@@ -396,15 +414,15 @@ def run_stripratings(
                     ),
                     end="",
                 )
-                return 0
-            print("\nDry run: no files modified.")
-            return 0
+            elif not quiet:
+                print("\nDry run: no files modified.")
+            return 1 if errors else 0
 
         # Confirmation, apestrip style. assume_yes stands in for the TUI's
         # ask_yn confirm; a non-TTY run proceeds so pipelines keep working,
         # and a --json run is a machine shape that proceeds the same way (a
         # prompt on stdout would corrupt the summary).
-        if not assume_yes and not json_mode and sys.stdin.isatty():
+        if rated and not assume_yes and not json_mode and sys.stdin.isatty():
             try:
                 proceed = confirm("\nStrip these rating tags?", danger=True)
             except EOFError:
@@ -419,7 +437,15 @@ def run_stripratings(
         write_errors = errors
         for plan in rated:
             rel = os.path.relpath(plan.path, root)
-            r = strip_ratings_from_file(plan.path, apply=True)
+            target = plan.path
+            if check_targets:
+                target = os.path.realpath(target)
+                if reason := _rating_target_error(
+                    Path(target), protected_paths, _staging_inbox
+                ):
+                    print(f"error: refusing --apply: {reason}", file=sys.stderr)
+                    return 2
+            r = strip_ratings_from_file(target, apply=True)
             if r.error:
                 write_errors += 1
                 log(f"  [!] {rel}: {r.error}")
@@ -560,7 +586,7 @@ def run_rerate(
             return 1
 
     def log(msg: str) -> None:
-        if not json_mode:
+        if not quiet and not json_mode:
             ui.tqdm.write(msg)
         if log_fh is not None:
             ts = datetime.now().isoformat(timespec="seconds")
@@ -584,7 +610,7 @@ def run_rerate(
                     ),
                     end="",
                 )
-            else:
+            elif not quiet:
                 print(ui.success("No MP3 files found. Nothing to do."))
             return 0
 
@@ -608,7 +634,7 @@ def run_rerate(
             for _email, old, new in changes:
                 by_remap[(old, new)] = by_remap.get((old, new), 0) + 1
 
-        if not json_mode:
+        if not quiet and not json_mode:
             head = "[DRY RUN] " if dry_run else ""
             print(
                 f"{head}{len(worklist)} MP3 file(s) carry remappable rating "
@@ -634,14 +660,14 @@ def run_rerate(
                     ),
                     end="",
                 )
-                return 1 if scan_errors else 0
-            print("\nDry run: no files modified.")
+            elif not quiet:
+                print("\nDry run: no files modified.")
             # A dry run reports the same read errors the apply pass would: a
             # preview claiming 0 errors on unreadable files lied (the M10
             # contract from the script this mode folded).
             return 1 if scan_errors else 0
 
-        if not assume_yes and not json_mode and sys.stdin.isatty():
+        if worklist and not assume_yes and not json_mode and sys.stdin.isatty():
             try:
                 proceed = confirm(
                     f"\nRewrite the POPM bytes in {len(worklist)} file(s)?",

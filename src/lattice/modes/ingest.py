@@ -26,7 +26,7 @@ contract amendment beyond the ones those modes already carry.
 The summary is one top-level file (default <root>/ingest_summary.txt)
 recording each stage's exit and pointing into the per-stage logs, plus the
 post-state digest (lattice --health, in process) when applied. With a
---snapshot baseline the summary also points at a diff report, so the whole
+--baseline snapshot the summary also points at a diff report, so the whole
 import is a before/after record. `--output -` streams the summary to stdout
 instead of writing the file (the digest and diff sidecars still land beside
 the root).
@@ -45,7 +45,7 @@ from lattice.modes.apestrip import run_apestrip
 from lattice.modes.audit import run_health
 from lattice.modes.clean import run_clean
 from lattice.modes.foldermap import STAGING_DIR, run_genremap
-from lattice.modes.library import diff_snapshot
+from lattice.modes.library import _load_snapshot, diff_snapshot
 from lattice.modes.stripratings import run_stripratings
 from lattice.utils import STDOUT_REPORT, json_summary
 
@@ -79,14 +79,39 @@ def run_ingest(
     in order behind per-stage confirmations (auto-proceeded on a non-TTY),
     followed by the post-state health digest and, when a snapshot baseline is
     given, a diff report. The summary file (default <root>/ingest_summary.txt)
-    records every stage's exit and log path. Returns 1 when any stage failed,
-    else 0; a declined stage is recorded and skipped, not an error."""
+    records every stage's exit and log path. Returns 2 for an invalid inbox
+    or baseline, 1 for a failed stage or diff, and 0 for success. A declined
+    stage is recorded and skipped."""
     directory = Path(root).resolve()
     if not directory.is_dir():
         print(f"error: {directory} is not a directory", file=sys.stderr)
         return 1
 
     staging = staging or None
+    inbox = directory / staging if staging else None
+    if inbox is not None and (
+        staging in (".", "..")
+        or Path(staging).name != staging
+        or "\\" in staging
+        or inbox.is_symlink()
+    ):
+        print("error: --staging must name a top-level inbox directory", file=sys.stderr)
+        return 2
+
+    baseline_rows = None
+    if snapshot is not None:
+        try:
+            snapshot = str(Path(snapshot).expanduser())
+            baseline_rows = _load_snapshot(snapshot)
+        except RuntimeError, ValueError:
+            pass
+        if baseline_rows is None:
+            print(
+                f"error: {snapshot} is not a readable lattice snapshot", file=sys.stderr
+            )
+            return 2
+
+    layout = "{artist}/{album}"
     # --output - streams the summary to stdout (the open_report convention).
     # A bare Path("-") here wrote a literal "-" file into the caller's cwd
     # and, worse, anchored the digest/diff sidecars to Path("-").parent —
@@ -118,21 +143,28 @@ def run_ingest(
         # filed library — a library whose owner hand-rated the tracks must
         # never lose those tags to a ritual run. No inbox (or staging
         # disabled) means nothing to strip and the stage is a no-op.
-        inbox = directory / staging if staging else None
         if inbox is None or not inbox.is_dir():
             return 0
         return run_stripratings(
-            str(inbox), dry_run=not apply, assume_yes=True, quiet=stage_quiet
+            str(inbox),
+            dry_run=not apply,
+            assume_yes=True,
+            quiet=stage_quiet,
+            _staging_inbox=inbox,
         )
 
     def stage_genremap() -> int:
-        return run_genremap(
+        nonlocal layout
+        rc = run_genremap(
             directory,
             apply=apply,
             staging=staging,
             allow_new_genre=allow_new_genre,
             quiet=stage_quiet,
         )
+        if apply and rc == 0:
+            layout = "{genre}/{artist}/{album}"
+        return rc
 
     def stage_apestrip() -> int:
         # The ingest gate confirmed the stage; apestrip's own prompt would
@@ -148,6 +180,7 @@ def run_ingest(
             normalize_names=True,
             normalize_filenames=True,
             normalize_tags=True,
+            layout=layout,
             quiet=stage_quiet,
         )
 
@@ -190,26 +223,34 @@ def run_ingest(
         # album as a stray wrong-depth finding. The sidecars live beside the
         # root the ritual ran over, never beside the summary (which may be
         # stdout).
-        genremap_ok = any(
-            name.startswith("genreMap") and rc == 0 for name, rc, _note in results
-        )
         digest_path = directory / "ingest_health.txt"
         rc = run_health(
             directory,
             str(digest_path),
-            layout="{genre}/{artist}/{album}" if genremap_ok else "{artist}/{album}",
+            layout=layout,
             quiet=True,
         )
         digest_note = f"exit {rc}; report: {digest_path}"
 
-    diff_note = "no --snapshot baseline passed"
+    diff_note = "no --baseline snapshot passed"
+    diff_rc = 0
     if snapshot is not None:
         diff_path = directory / "ingest_diff.txt"
-        rc = diff_snapshot([str(directory)], str(snapshot), str(diff_path), quiet=True)
-        diff_note = f"exit {rc}; report: {diff_path}"
+        try:
+            diff_rc = diff_snapshot(
+                [str(directory)],
+                snapshot,
+                str(diff_path),
+                quiet=True,
+                _baseline_rows=baseline_rows,
+            )
+        except OSError as e:
+            print(f"error: could not write snapshot diff: {e}", file=sys.stderr)
+            diff_rc = 1
+        diff_note = f"exit {diff_rc}; report: {diff_path}"
 
     failures = [r for r in results if r[1] not in (0, -1)]
-    exit_code = 1 if failures else 0
+    exit_code = 1 if failures or diff_rc else 0
 
     lines: list[str] = []
     lines.append("INGEST SUMMARY")

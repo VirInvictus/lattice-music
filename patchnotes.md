@@ -1,5 +1,12 @@
 # lattice-music Patch Notes
 
+## v6.8.4 (2026-12-13): Protect filed ratings during import
+
+- Limit the ingest rating strip to its top-level inbox, including a custom name such as `Incoming`. Refuse overlapping protected roots and audio links into protected files during a strip. Empty rating worklists skip confirmation and preview failures exit nonzero.
+- Validate a supplied snapshot before ingest starts. A failed after-diff now fails the run. Clean and the health digest both use the genre-first layout after a successful genreMap apply.
+
+Tracks #35 and #36.
+
 ## v6.8.3 (2026-12-13): Keep CLI arguments out of Python execution
 
 - Route user arguments through the CLI parser in both Python and the standalone binary.
