@@ -1,5 +1,10 @@
 # lattice-music Patch Notes
 
+## v6.8.3 (2026-12-13): Keep CLI arguments out of Python execution
+
+- Route user arguments through the CLI parser in both Python and the standalone binary.
+- Start the frozen multiprocessing resource tracker with its inherited file descriptor, without evaluating command text from the argument list. Tracks #33.
+
 ## v6.8.2 (2026-12-12): Make retag previews and write results agree
 
 - Report junk-frame write failures in the log and JSON, and exit 1 instead of counting those files as unchanged.

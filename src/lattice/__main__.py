@@ -1,26 +1,39 @@
-import sys
-
-# PyInstaller + Python 3.14 multiprocessing.resource_tracker fix
-# The resource tracker launches sys.executable with '-B', '-S', '-I', '-c', '...'
-# Since sys.executable is our binary, we need to intercept and execute it.
-# This also fires unfrozen (python -m lattice), where an argv carrying a
-# literal '-c' token not in final position would exec the token after it;
-# that shape cannot come from the CLI's own flags, so it has never mattered
-# in practice, but it is why this must stay ahead of the argparse dispatch.
-if len(sys.argv) > 1 and "-c" in sys.argv:
-    c_idx = sys.argv.index("-c")
-    if c_idx + 1 < len(sys.argv):
-        code = sys.argv[c_idx + 1]
-        exec(code)
-        sys.exit(0)
-
 import multiprocessing
+import re
+import sys
+from subprocess import _args_from_interpreter_flags
 
-from lattice.cli import main
-from lattice.utils import _reset_terminal
+
+def _frozen_resource_tracker(argv: list[str]) -> bool:
+    if len(argv) < 3 or argv[-2] != "-c":
+        return False
+    if argv[1:-2] != _args_from_interpreter_flags():
+        return False
+    command = re.fullmatch(
+        r"from multiprocessing\.resource_tracker import main;main\(([0-9]{1,10})\)",
+        argv[-1],
+    )
+    if command is None:
+        return False
+
+    from multiprocessing import resource_tracker
+
+    resource_tracker.main(int(command[1]))
+    return True
+
 
 if __name__ == "__main__":
-    multiprocessing.freeze_support()
+    if getattr(sys, "frozen", False):
+        if _frozen_resource_tracker(sys.argv):
+            sys.exit(0)
+        # The PyInstaller hook also handles interpreter helper code. Give it
+        # only worker arguments so it never sees a command to evaluate.
+        if sys.argv[1:2] == ["--multiprocessing-fork"] and "-c" not in sys.argv[2:]:
+            multiprocessing.freeze_support()
+
+    from lattice.cli import main
+    from lattice.utils import _reset_terminal
+
     try:
         sys.exit(main())
     finally:

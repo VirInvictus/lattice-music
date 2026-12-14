@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| CLI startup | v6.8.3 (2026-12-13) | Removed argument evaluation and preserved standalone resource tracker startup (#33) |
 | Retag correctness | v6.8.2 (2026-12-12) | truthful write failures, report-only frame preservation, and consistent directory handling (#41, #60) |
 | Phases 1-4: foundation, integrity, reporting, interface | v2-v4 era | TagBundle reader over 8 formats, the integrity scanners and audits, trees/wings/stats/playlists, the curses TUI, persistent config, the PyInstaller binary |
 | Audit 2026-07-01 + cquarry carry-backs | v4.8.x | TUI/UX and companion-script audit batch |

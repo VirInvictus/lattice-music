@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.8.2\
+**Version:** 6.8.3\
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT
@@ -73,6 +73,8 @@ modes and is unaffected.
 ### 2.4 Standalone Binary
 
 lattice-music can be compiled into a standalone native executable using **PyInstaller**.
+The standalone entry point dispatches the frozen multiprocessing resource
+tracker with its inherited file descriptor. User arguments go through the CLI.
 This encapsulates the Python interpreter, dependencies (`mutagen`, `tqdm`, `vir-tui`), and the package code into a single self-contained binary, eliminating the need for end-users to install Python or configure `pip`.
 
 ### 2.5 Interactive TUI
