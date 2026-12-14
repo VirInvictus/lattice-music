@@ -1,5 +1,13 @@
 # lattice-music Patch Notes
 
+## v6.8.7 (2026-12-13): Keep write failures local to each track
+
+- Save migrated ID3 metadata before stripping its APEv2 source. Preview read failures exit 1, and apply JSON counts committed migrations and skipped fields from the write pass.
+- Retry interrupted LRCLIB responses and record exhausted requests per track so the other lyrics lookups can finish. Quiet applies still write the log.
+- Report Opus commit and FLAC removal failures per file. A failed commit clears the temporary Opus, and a failed FLAC removal leaves both complete files in place.
+
+Tracks #46.
+
 ## v6.8.6 (2026-12-13): Confirm artwork writes before fetching covers
 
 - Ask before fetching or writing covers on an interactive run, including when a folder only needs a sidecar. The slipcover launcher honors `--yes`, and `--quiet` suppresses progress and status output.

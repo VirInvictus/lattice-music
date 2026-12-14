@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import shutil
 import stat
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # apestrip's brain lives in the lattice package now (promoted out of scripts/,
 # which launches it as a shim). It writes tags, so it is exercised against a
@@ -122,6 +124,16 @@ class ApeStripTests(unittest.TestCase):
         self.assertIsNone(r.error)
         with self.assertRaises(APENoHeaderError):
             APEv2(self.path)
+
+    def test_save_failure_preserves_sole_source_ape_fields(self):
+        before = Path(self.path).read_bytes()
+        with mock.patch.object(ID3, "save", side_effect=OSError("disk full")):
+            result = self._run()
+        self.assertIn("disk full", result.error)
+        self.assertFalse(result.stripped)
+        self.assertEqual(result.migrated, [])
+        self.assertEqual(str(APEv2(self.path)["Comment"]), "from the rip")
+        self.assertEqual(Path(self.path).read_bytes(), before)
 
     def test_genre_not_migrated(self):
         self._run()
@@ -735,6 +747,51 @@ class MainTests(unittest.TestCase):
         rc, out = self._run_main([self.root, "--yes"])  # no --repair-malformed
         self.assertEqual(rc, 1)
         self.assertIn("1 error(s)", out)
+
+    def test_preview_reports_unreadable_ape_tags_as_errors(self):
+        p = self._mp3_with_ape()
+        _write_malformed(p)
+        for json_mode in (False, True):
+            with (
+                self.subTest(json_mode=json_mode),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                rc = apestrip.run_apestrip(self.root, dry_run=True, json_mode=json_mode)
+            self.assertEqual(rc, 1)
+            if json_mode:
+                self.assertEqual(json.loads(out.getvalue())["counts"]["errors"], 1)
+            self.assertTrue(apestrip._has_raw_ape_signature(p))
+
+    def test_apply_json_reports_only_committed_migrations(self):
+        good = self._mp3_with_ape("good.mp3")
+        bad = self._mp3_with_ape("bad.mp3")
+        for path in (good, bad):
+            ape = APEv2(path)
+            ape["Comment"] = APEValue("from the rip", TEXT)
+            ape["Binary"] = APEValue(b"\x00", BINARY)
+            ape.save(path)
+
+        save = ID3.save
+
+        def save_except_one(id3, path, **kwargs):
+            if path == bad:
+                raise OSError("disk full")
+            return save(id3, path, **kwargs)
+
+        with (
+            mock.patch.object(ID3, "save", autospec=True, side_effect=save_except_one),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = apestrip.run_apestrip(
+                self.root, dry_run=False, keep_metadata=True, json_mode=True
+            )
+        self.assertEqual(rc, 1)
+        counts = json.loads(out.getvalue())["counts"]
+        self.assertEqual(counts["stripped"], 1)
+        self.assertEqual(counts["errors"], 1)
+        self.assertEqual(counts["migrations"], 1)
+        self.assertEqual(counts["skipped_fields"], 1)
+        self.assertEqual(str(APEv2(bad)["Comment"]), "from the rip")
 
 
 class IterMp3sTests(unittest.TestCase):

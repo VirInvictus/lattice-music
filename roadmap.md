@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Per-track write resilience | v6.8.7 (2026-12-13) | Preserved APEv2 on ID3 save failure, isolated lyrics read errors, and reported conversion commit failures (#46) |
 | Cover art write safety | v6.8.6 (2026-12-13) | Confirmation before fetching, bounded HTTPS downloads, and atomic cover writes (#38) |
 | Compilation-safe cleanup | v6.8.5 (2026-12-13) | Kept compilation album artists and hidden folders, and corrected dry-run tag and file plans (#37) |
 | Import and rating protection | v6.8.4 (2026-12-13) | Scoped staging writes, protected root and audio-link checks, baseline validation, and layout parity (#35, #36) |

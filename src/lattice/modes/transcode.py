@@ -52,9 +52,9 @@ def convert_flac_to_opus(
     """Convert one FLAC to a same-stem .opus and retire the source.
 
     Returns (converted, error). converted is False (with an error string) on
-    any refusal or failure; nothing on disk changed in that case except,
-    transiently, the temp file, which is removed before returning. Never
-    raises. Module-level mutagen/subprocess names so the suite can stub the
+    any refusal or failure. A failed conversion keeps the FLAC and clears
+    the temporary Opus file. If source removal fails after an Opus commit,
+    both files remain. Module-level mutagen/subprocess names so the suite can stub the
     decode without ffmpeg (the integrity-modes convention)."""
     opus_path = os.path.splitext(flac_path)[0] + ".opus"
     tmp_path = opus_path + ".part"
@@ -126,9 +126,16 @@ def convert_flac_to_opus(
         _remove_quiet(tmp_path)
         return False, str(e)
 
-    os.replace(tmp_path, opus_path)
+    try:
+        os.replace(tmp_path, opus_path)
+    except OSError as e:
+        _remove_quiet(tmp_path)
+        return False, f"could not commit Opus: {e}"
     if not keep_flac:
-        os.remove(flac_path)
+        try:
+            os.remove(flac_path)
+        except OSError as e:
+            return False, f"Opus committed, but could not remove the source FLAC: {e}"
     return True, None
 
 

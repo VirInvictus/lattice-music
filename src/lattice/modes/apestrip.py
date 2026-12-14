@@ -469,9 +469,6 @@ def repair_file(path: str, dry_run: bool, keep_metadata: bool = False) -> FileRe
         ]
         return result
 
-    for key, action, payload, value in migrations:
-        result.migrated.append((key, apply_migration(id3, action, payload, value)))
-
     # Everything before header_start (ID3v2 + audio) and recognized trailers
     # (a Lyrics3v2 block, the terminal ID3v1) are preserved byte for byte; the
     # cut covers only the APE block plus junk before a terminal ID3v1.
@@ -484,6 +481,10 @@ def repair_file(path: str, dry_run: bool, keep_metadata: bool = False) -> FileRe
         return result
     try:
         with os.fdopen(fd, "wb") as out:
+            migrated = [
+                (key, apply_migration(id3, action, payload, value))
+                for key, action, payload, value in migrations
+            ]
             out.write(new)
             out.flush()
             os.fsync(out.fileno())
@@ -500,12 +501,17 @@ def repair_file(path: str, dry_run: bool, keep_metadata: bool = False) -> FileRe
             raise ValueError("repaired file does not decode")
         shutil.copymode(path, tmp)  # mkstemp created it 0600
         os.replace(tmp, path)
+        result.migrated = migrated
         result.repaired = True
         result.stripped = True
     except Exception as e:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
         result.error = f"repair failed: {e}"
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        except OSError as cleanup_error:
+            result.error += f". Could not remove {tmp}: {cleanup_error}"
     return result
 
 
@@ -617,14 +623,15 @@ def process_file(
         return result
 
     try:
-        for key, action, payload, value in migrations:
-            label = apply_migration(id3, action, payload, value)
-            result.migrated.append((key, label))
-        # Delete the APE tag first (retag.py ordering). Re-save ID3 only when we
-        # actually migrated something; a pure strip leaves ID3 byte-for-byte.
-        APEv2(path).delete()
         if migrations:
+            migrated = [
+                (key, apply_migration(id3, action, payload, value))
+                for key, action, payload, value in migrations
+            ]
+            # Keep the APE fields available until ID3 has accepted their copy.
             id3.save(path, v2_version=3, v1=2)
+            result.migrated = migrated
+        APEv2(path).delete()
         try:
             APEv2(path)
             result.error = "APEv2 tag still present after delete"
@@ -725,7 +732,12 @@ def run_apestrip(
                         "apestrip",
                         root,
                         dry_run,
-                        {"files_with_ape": 0, "migrations": 0, "skipped_fields": 0},
+                        {
+                            "files_with_ape": 0,
+                            "migrations": 0,
+                            "skipped_fields": 0,
+                            "errors": 0,
+                        },
                     ),
                     end="",
                 )
@@ -778,6 +790,7 @@ def run_apestrip(
         # ahead of it and turned every --apply --json run into a silent no-op
         # claiming dry_run).
         if dry_run:
+            plan_errors = sum(r.error is not None for r in worklist)
             if json_mode:
                 print(
                     json_summary(
@@ -788,13 +801,14 @@ def run_apestrip(
                             "files_with_ape": len(worklist),
                             "migrations": total_migrations,
                             "skipped_fields": total_skipped,
+                            "errors": plan_errors,
                         },
                     ),
                     end="",
                 )
-                return 0
-            print("\nDry run: no files modified.")
-            return 0
+            else:
+                print("\nDry run: no files modified.")
+            return 1 if plan_errors else 0
 
         # Confirmation, replaygain.py style. assume_yes stands in for the
         # script's --yes (the TUI passes it after its own ask_yn confirm),
@@ -813,6 +827,8 @@ def run_apestrip(
         stripped = 0
         repaired = 0
         errors = 0
+        applied_migrations = 0
+        applied_skips = 0
         for r0 in worklist:
             r = process_file(
                 r0.path,
@@ -821,16 +837,18 @@ def run_apestrip(
                 keep_metadata=keep_metadata,
             )
             rel = os.path.relpath(r.path, root)
+            applied_migrations += len(r.migrated)
+            for key, label in r.migrated:
+                log(f"  {rel}: migrated {key!r} -> {label}")
             if r.error:
                 errors += 1
                 log(f"  [!] {rel}: {r.error}")
                 continue
             if r.stripped:
                 stripped += 1
+                applied_skips += len(r.skipped)
             if r.repaired:
                 repaired += 1
-            for key, label in r.migrated:
-                log(f"  {rel}: migrated {key!r} -> {label}")
             for key, reason in r.skipped:
                 log(f"  {rel}: [skip] APE {key!r}: {reason}")
             for val in r.ratings:
@@ -859,8 +877,8 @@ def run_apestrip(
                         "files_with_ape": len(worklist),
                         "stripped": stripped,
                         "repaired": repaired,
-                        "migrations": total_migrations,
-                        "skipped_fields": total_skipped,
+                        "migrations": applied_migrations,
+                        "skipped_fields": applied_skips,
                         "errors": errors,
                     },
                 ),

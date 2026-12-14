@@ -911,7 +911,8 @@ MODES = MODES + (
         "reappear). By default a pure strip: ID3 is left byte for byte. "
         "--keep-metadata migrates sole-source APE fields into ID3 first "
         "(never genre, never ratings); --repair-malformed fixes tags mutagen "
-        "cannot parse. Write mode: dry-run by default, logged.",
+        "cannot parse. A failed ID3 save leaves APEv2 in place, and read "
+        "errors make the preview exit 1. Write mode: dry-run by default, logged.",
         usage="lattice --apestrip ROOT [--apply] [--keep-metadata]",
         example="lattice --apestrip ~/Music --keep-metadata --apply",
         shared=("root_one", "json", "apply", "dry_run", "quiet"),
@@ -965,8 +966,8 @@ MODES = MODES + (
         "the source, copy tags and cover art directly with mutagen, and "
         "only then atomically replace the output and delete the FLAC "
         "(--keep-flac keeps it). A folder that already has a same-stem "
-        ".opus is skipped outright; nothing overwrites or deletes it, and "
-        "any failure cleans up only the temp file. The FLAC's own "
+        ".opus is skipped outright. A failed conversion or commit cleans up "
+        "its temp file. A failed source removal keeps both files and reports an error. The FLAC's own "
         "REPLAYGAIN_* stamps are not copied (wrong reference for Opus); "
         "rescan with --replayGain. Requires ffmpeg (exit 2 without it). "
         "Write mode: dry-run by default, logged to <root>/flac2opus.log.",
@@ -1018,8 +1019,9 @@ MODES = MODES + (
         detail="Match each track against the LRCLIB API and write its synced "
         "lyrics as a same-basename .lrc sidecar beside the audio. Tracks "
         "with a sidecar are skipped unless --lyrics-force; instrumental and "
-        "plain-text-only matches are reported, never written. The package's "
-        "one network touchpoint. Write mode: dry-run by default.",
+        "plain-text-only matches are reported, never written. Interrupted "
+        "HTTP responses are retried. A failed lookup is recorded per track "
+        "and the batch continues. Write mode: dry-run by default.",
         usage="lattice --lyrics ROOT [--apply] [--lyrics-force]",
         example="lattice --lyrics ~/Music --apply",
         shared=("root_one", "apply", "dry_run", "quiet"),

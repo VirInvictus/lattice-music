@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import http.client
 import json
 import os
 import sys
@@ -89,9 +90,10 @@ def _fetch_json(url: str):
             if e.code == 404 or e.code not in (429, 500, 502, 503, 504):
                 raise
             last = e
-        except urllib.error.URLError as e:
+        except (urllib.error.URLError, http.client.HTTPException) as e:
             last = e
-        time.sleep(1.5 * (attempt + 1))
+        if attempt < 2:
+            time.sleep(1.5 * (attempt + 1))
     raise last
 
 
@@ -169,7 +171,7 @@ def _lookup_one(path: str, fetch) -> TrackResult:
         # no-match inside the exact lookup, so this is a network-level fail.
         reason = getattr(e, "reason", None) or e
         return TrackResult(path, ST_ERROR, detail=str(reason))
-    except (OSError, json.JSONDecodeError, ValueError) as e:
+    except (OSError, http.client.HTTPException, ValueError) as e:
         return TrackResult(path, ST_ERROR, detail=str(e))
     if rec is None:
         return TrackResult(path, ST_NOT_FOUND)
@@ -308,7 +310,8 @@ def run_lyrics(
             return 1
 
         def log(msg: str) -> None:
-            ui.tqdm.write(msg)
+            if not quiet:
+                ui.tqdm.write(msg)
             if log_fh is not None:
                 ts = datetime.datetime.now().isoformat(timespec="seconds")
                 log_fh.write(f"[{ts}] {msg}\n")  # uncolored to the log

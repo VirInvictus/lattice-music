@@ -7,6 +7,9 @@ is the point here: a pre-existing same-stem .opus is never touched, every
 failure cleans only the .part temp file and keeps the original FLAC, and the
 FLAC's own ReplayGain_* stamps are not copied onto the Opus output."""
 
+import contextlib
+import io
+import json
 import shutil
 import subprocess
 import tempfile
@@ -109,6 +112,27 @@ class ConvertFlacToOpusTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual([p.name for p in self.td.iterdir()], ["01.flac"])
 
+    def test_failed_source_removal_leaves_both_files(self):
+        def encode(cmd, **_kwargs):
+            Path(cmd[-1]).write_bytes(b"encoded Opus")
+
+        before = self.flac.read_bytes()
+        with (
+            mock.patch.object(
+                transcode, "OggOpus", return_value=_FakeOpus(self.flac_len)
+            ),
+            mock.patch.object(transcode.subprocess, "run", side_effect=encode),
+            mock.patch.object(
+                transcode.os, "remove", side_effect=PermissionError("denied")
+            ),
+        ):
+            ok, error = convert_flac_to_opus(str(self.flac), 128)
+        self.assertFalse(ok)
+        self.assertIn("Opus committed", error)
+        self.assertEqual(self.flac.read_bytes(), before)
+        self.assertEqual(self.flac.with_suffix(".opus").read_bytes(), b"encoded Opus")
+        self.assertFalse(self.flac.with_suffix(".opus.part").exists())
+
     def test_success_commits_opus_and_retires_flac_without_replaygain(self):
         # Seed a stale FLAC ReplayGain stamp on the copy: it is computed for
         # the lossless stream and must not ride onto the Opus output.
@@ -200,6 +224,42 @@ class RunFlac2OpusTests(unittest.TestCase):
             rc = run_flac2opus(self.root, dry_run=True, quiet=True)
         self.assertEqual(rc, 0)
         self.assertEqual((self.root / "01.opus").read_bytes(), b"PRESERVE ME")
+
+    def test_commit_failure_cleans_temp_and_other_tracks_still_convert(self):
+        other = self.root / "02.flac"
+        shutil.copy(FLAC_SRC, other)
+        before = self.flac.read_bytes()
+        duration = FLAC(self.flac).info.length
+        replace = transcode.os.replace
+
+        def selective_replace(tmp, target):
+            if Path(target).stem == "01":
+                raise OSError("disk full")
+            replace(tmp, target)
+
+        def encode(cmd, **_kwargs):
+            Path(cmd[-1]).write_bytes(b"encoded Opus")
+
+        with (
+            mock.patch.object(
+                transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+            ),
+            mock.patch.object(transcode.subprocess, "run", side_effect=encode),
+            mock.patch.object(
+                transcode, "OggOpus", side_effect=lambda _path: _FakeOpus(duration)
+            ),
+            mock.patch.object(transcode.os, "replace", side_effect=selective_replace),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = run_flac2opus(self.root, dry_run=False, quiet=True, json_mode=True)
+        self.assertEqual(rc, 1)
+        counts = json.loads(out.getvalue())["counts"]
+        self.assertEqual((counts["converted"], counts["errors"]), (1, 1))
+        self.assertEqual(self.flac.read_bytes(), before)
+        self.assertFalse(self.flac.with_suffix(".opus.part").exists())
+        self.assertFalse(self.flac.with_suffix(".opus").exists())
+        self.assertFalse(other.exists())
+        self.assertEqual(other.with_suffix(".opus").read_bytes(), b"encoded Opus")
 
 
 if __name__ == "__main__":

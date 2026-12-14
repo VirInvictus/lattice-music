@@ -3,6 +3,7 @@ injected fake LRCLIB fetcher — the suite's first network-seam stub — plus th
 stray-audit pin that keeps --auditStrays from flagging our own sidecars."""
 
 import contextlib
+import http.client
 import io
 import json
 import shutil
@@ -185,6 +186,27 @@ class LyricsModeTests(unittest.TestCase):
         self.assertEqual(rc, 1)  # a hard error fails the run
         self.assertTrue(self.sidecar.exists())  # the healthy file still wrote
         self.assertIn("connection refused", run.out.getvalue())
+
+    def test_incomplete_response_retries_and_other_tracks_still_write(self):
+        healthy = self.root / "Album" / "02 - Healthy.mp3"
+        _tagged_mp3(healthy, title="Healthy")
+        truncated = mock.Mock()
+        truncated.read.side_effect = http.client.IncompleteRead(b"partial", 30)
+        complete = mock.Mock()
+        complete.read.return_value = json.dumps(_exact()).encode()
+        responses = [contextlib.nullcontext(truncated)] * 3
+        responses.append(contextlib.nullcontext(complete))
+        with (
+            mock.patch.object(lyrics.urllib.request, "urlopen", side_effect=responses),
+            mock.patch.object(lyrics.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = run_lyrics(self.root, dry_run=False, sleep_s=0, assume_yes=True)
+        self.assertEqual(rc, 1)
+        self.assertEqual(truncated.read.call_count, 3)
+        self.assertIn("IncompleteRead", out.getvalue())
+        self.assertFalse(self.sidecar.exists())
+        self.assertEqual(healthy.with_suffix(".lrc").read_text(), SYNCED)
 
     def test_untagged_file_skips_the_network(self):
         untagged = self.root / "Album" / "03 - Untagged.mp3"
@@ -376,6 +398,23 @@ class LyricsQuietAndPacingTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
+
+    def test_quiet_apply_still_writes_lyrics_and_log(self):
+        with tempfile.TemporaryDirectory() as td:
+            track = Path(td) / "song.mp3"
+            _tagged_mp3(track)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = run_lyrics(
+                    td,
+                    dry_run=False,
+                    quiet=True,
+                    assume_yes=True,
+                    fetch=_fake_fetch(exact=_exact()),
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(track.with_suffix(".lrc").read_text(), SYNCED)
+            self.assertIn("wrote song.lrc", (Path(td) / "lyrics.log").read_text())
 
     def test_sleep_paces_real_lookups(self):
         with tempfile.TemporaryDirectory() as td:
