@@ -99,6 +99,7 @@ def main() -> int:
         dry_run=args.dry_run,
         fetch=args.fetch,
         log_path=args.log_path,
+        assume_yes=args.yes,
         quiet=False,
     )
 

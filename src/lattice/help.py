@@ -505,8 +505,9 @@ MODES: tuple[Mode, ...] = (
         "the only mode whose default is to write; --dry-run previews; "
         "--apply is silently ignored here)",
         detail="For every album folder, pick the best embedded image by "
-        "format priority and write it out as the folder cover. --dry-run "
-        "lists what would be written. Folders that already have a cover are skipped.",
+        "format priority and commit it atomically as the folder cover. --dry-run "
+        "lists what would be written. Folders that already have a cover are skipped. "
+        "A cover write failure exits 1.",
         usage="lattice --extractArt [ROOT] [--dry-run]",
         example="lattice --extractArt ~/Music --dry-run",
         shared=("root", "quiet"),
@@ -551,8 +552,9 @@ MODES: tuple[Mode, ...] = (
                 "fetch",
                 "--fetch",
                 "Fetch a cover from the iTunes Search API for folders with "
-                "no art at all, validate the download is a real JPEG/PNG, "
-                "and save it as cover.jpg before embedding.",
+                "no art at all after confirmation. Requests and redirects use "
+                "HTTPS with an 8 MiB limit per response. Validated JPEG/PNG "
+                "downloads are saved atomically as cover.jpg before embedding.",
             ),
         ),
     ),

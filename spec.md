@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.8.5\
+**Version:** 6.8.6\
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT
@@ -259,7 +259,7 @@ without `--output` refuses with exit 2.
   only network traffic is read-only lookup: `--lyrics` against the open LRCLIB
   API (it fetches lyrics for files already in the library) and `--embedArt
   --fetch` against the iTunes Search API (it fetches a cover image for folders
-  with no art at all). Neither pushes anything anywhere.
+  with no art at all after confirmation). Artwork requests and redirects require HTTPS, with an 8 MiB limit per response. Downloaded and extracted covers are committed atomically. An extraction write failure exits 1.
 
 ## 6. Companion Scripts
 

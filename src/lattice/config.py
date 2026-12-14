@@ -2,7 +2,7 @@ import json
 import os
 import re
 
-VERSION = "6.8.5"
+VERSION = "6.8.6"
 
 DEFAULT_LIBRARY_OUTPUT = "music_library.txt"
 DEFAULT_FLAC_OUTPUT = "flac_errors.txt"

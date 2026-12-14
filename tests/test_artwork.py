@@ -6,6 +6,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lattice.modes.artwork import (
     _get_image_size,
@@ -13,6 +14,7 @@ from lattice.modes.artwork import (
     run_art_mismatch_audit,
     run_art_quality_audit,
     run_extract_art,
+    run_missing_art,
 )
 
 
@@ -128,6 +130,32 @@ class ExtractArtDryRunTests(unittest.TestCase):
                 run_extract_art(tmp, quiet=False, dry_run=True)
             self.assertIn("[dry-run] Would extract art", out.getvalue())
             self.assertFalse(os.path.exists(os.path.join(album, "cover.jpg")))
+
+    def test_failed_cover_commit_reports_write_failure_and_cleans_temp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            album = Path(self._album_with_embedded_art(tmp))
+            with (
+                mock.patch(
+                    "lattice.modes.artwork.os.replace", side_effect=OSError("disk full")
+                ),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                rc = run_extract_art(tmp)
+            self.assertEqual(rc, 1)
+            self.assertIn("Write failures: 1", out.getvalue())
+            self.assertIn("No art found: 0", out.getvalue())
+            self.assertIn("disk full", err.getvalue())
+            self.assertEqual([p.name for p in album.iterdir()], ["track.mp3"])
+
+    def test_missing_art_report_announces_file_with_a_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "missing.txt"
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = run_missing_art(tmp, str(report))
+            self.assertEqual(rc, 0)
+            self.assertTrue(report.is_file())
+            self.assertIn(f"\nResults written to: {report}", out.getvalue())
 
 
 class CompareArtTests(unittest.TestCase):

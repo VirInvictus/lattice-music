@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Cover art write safety | v6.8.6 (2026-12-13) | Confirmation before fetching, bounded HTTPS downloads, and atomic cover writes (#38) |
 | Compilation-safe cleanup | v6.8.5 (2026-12-13) | Kept compilation album artists and hidden folders, and corrected dry-run tag and file plans (#37) |
 | Import and rating protection | v6.8.4 (2026-12-13) | Scoped staging writes, protected root and audio-link checks, baseline validation, and layout parity (#35, #36) |
 | CLI startup | v6.8.3 (2026-12-13) | Removed argument evaluation and preserved standalone resource tracker startup (#33) |

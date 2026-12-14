@@ -1,5 +1,13 @@
 # lattice-music Patch Notes
 
+## v6.8.6 (2026-12-13): Confirm artwork writes before fetching covers
+
+- Ask before fetching or writing covers on an interactive run, including when a folder only needs a sidecar. The slipcover launcher honors `--yes`, and `--quiet` suppresses progress and status output.
+- Require HTTPS throughout each iTunes request and bound response sizes. Commit fetched and extracted covers atomically. Extraction reports failed writes on stderr and exits 1.
+- Fix the missing-art report's output path announcement.
+
+Tracks #38.
+
 ## v6.8.5 (2026-12-13): Preserve compilation tags during cleanup
 
 - Keep a compilation's album artist when the track artist matches a different artist folder. Use the final artist folder names and surviving files to choose the same artist spelling in preview and apply.

@@ -10,8 +10,10 @@ import contextlib
 import io
 import json
 import shutil
+import sys
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -190,11 +192,98 @@ class RunEmbedArtTests(unittest.TestCase):
         self.assertFalse((self.album / "cover.jpg").exists())
         self.assertEqual(FLAC(str(self.flac)).pictures, [])
 
+    def test_declining_fetch_does_not_download_or_write_art(self):
+        cover = self.album / "cover.jpg"
+        cover.unlink()
+        before = self.flac.read_bytes()
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(artwork, "confirm", return_value=False) as confirm,
+            mock.patch.object(artwork, "_http_get") as get,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = run_embed_art(self.root, dry_run=False, fetch=True, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue(), "")
+        confirm.assert_called_once()
+        get.assert_not_called()
+        self.assertFalse(cover.exists())
+        self.assertEqual(self.flac.read_bytes(), before)
+
+    def test_fetch_only_confirmation_describes_the_cover_write(self):
+        (self.album / "cover.jpg").unlink()
+        self.flac.unlink()
+        (self.album / "01.wav").touch()
+        with (
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(artwork, "confirm", return_value=False) as confirm,
+        ):
+            self.assertEqual(
+                run_embed_art(self.root, dry_run=False, fetch=True, quiet=True), 0
+            )
+        self.assertIn("Fetch covers for 1 folder(s)", confirm.call_args.args[0])
+        self.assertFalse((self.album / "cover.jpg").exists())
+
+    def test_fetch_write_failure_keeps_audio_and_cleans_temporary_cover(self):
+        cover = self.album / "cover.jpg"
+        cover.unlink()
+        before = self.flac.read_bytes()
+        search = b'{"results":[{"artworkUrl100":"https://example.invalid/cover.jpg"}]}'
+        with (
+            mock.patch.object(artwork, "_http_get", side_effect=[search, PNG_BYTES]),
+            mock.patch.object(artwork.os, "replace", side_effect=OSError("disk full")),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            rc = run_embed_art(
+                self.root, dry_run=False, fetch=True, quiet=True, assume_yes=True
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("disk full", err.getvalue())
+        self.assertEqual(list(self.album.iterdir()), [self.flac])
+        self.assertEqual(self.flac.read_bytes(), before)
+
     def test_fetch_seam_refuses_non_https(self):
         from lattice.modes import artwork
 
         with self.assertRaises(ValueError):
             artwork._http_get("http://is1.example.com/cover.jpg")
+
+    def test_artwork_redirects_require_https(self):
+        redirect = artwork._HTTPSOnlyRedirect()
+        request = urllib.request.Request("https://example.invalid/search")
+        args = (request, None, 302, "Found", {})
+        with self.assertRaises(ValueError):
+            redirect.redirect_request(*args, "http://example.invalid/cover")
+        allowed = redirect.redirect_request(*args, "https://example.invalid/cover")
+        self.assertEqual(allowed.full_url, "https://example.invalid/cover")
+
+    def test_fetch_rejects_oversized_responses_with_a_bounded_read(self):
+        response = mock.Mock()
+        opener = mock.Mock()
+        opener.open.return_value = contextlib.nullcontext(response)
+        with (
+            mock.patch.object(artwork, "_MAX_FETCH_BYTES", 3),
+            mock.patch.object(
+                artwork.urllib.request, "build_opener", return_value=opener
+            ),
+        ):
+            response.read.return_value = b"abc"
+            self.assertEqual(artwork._http_get("https://example.invalid/cover"), b"abc")
+            response.read.return_value = b"abcd"
+            with self.assertRaisesRegex(ValueError, "download limit"):
+                artwork._http_get("https://example.invalid/cover")
+        self.assertEqual(response.read.call_args_list, [mock.call(4), mock.call(4)])
+
+    def test_slipcover_launcher_passes_yes_to_embedder(self):
+        from scripts import slipcover
+
+        with (
+            mock.patch.object(sys, "argv", ["slipcover.py", str(self.root), "-y"]),
+            mock.patch.object(artwork, "run_embed_art", return_value=0) as embed,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(slipcover.main(), 0)
+        self.assertTrue(embed.call_args.kwargs["assume_yes"])
 
 
 class FetchArtForDirTests(unittest.TestCase):

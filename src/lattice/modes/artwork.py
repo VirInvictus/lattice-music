@@ -3,6 +3,7 @@ import json
 import os
 import struct
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 from collections import defaultdict
@@ -59,7 +60,7 @@ def _extract_art_from_flac(filepath: str) -> bytes | None:
                     return pic.data
             return pictures[0].data
     except Exception as e:
-        print(f"  [!] Error reading FLAC art from {filepath}: {e}")
+        print(f"  [!] Error reading FLAC art from {filepath}: {e}", file=sys.stderr)
     return None
 
 
@@ -80,7 +81,7 @@ def _extract_art_from_opus(filepath: str) -> bytes | None:
             except Exception:
                 continue
     except Exception as e:
-        print(f"  [!] Error reading Opus art from {filepath}: {e}")
+        print(f"  [!] Error reading Opus art from {filepath}: {e}", file=sys.stderr)
     return None
 
 
@@ -102,7 +103,7 @@ def _extract_art_from_mp3(filepath: str) -> bytes | None:
                     return tag.data
         return first_apic
     except Exception as e:
-        print(f"  [!] Error reading MP3 art from {filepath}: {e}")
+        print(f"  [!] Error reading MP3 art from {filepath}: {e}", file=sys.stderr)
     return None
 
 
@@ -116,7 +117,7 @@ def _extract_art_from_m4a(filepath: str) -> bytes | None:
         if covr and len(covr) > 0:
             return bytes(covr[0])
     except Exception as e:
-        print(f"  [!] Error reading M4A art from {filepath}: {e}")
+        print(f"  [!] Error reading M4A art from {filepath}: {e}", file=sys.stderr)
     return None
 
 
@@ -171,6 +172,18 @@ def _has_embedded_art(directory: str) -> bool:
     return _extract_best_art(directory) is not None
 
 
+def _write_cover(path: str, data: bytes) -> None:
+    with tempfile.TemporaryDirectory(
+        prefix=".lattice-cover-", dir=os.path.dirname(path)
+    ) as staging:
+        temporary = os.path.join(staging, "cover.jpg")
+        with open(temporary, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+
+
 def run_extract_art(
     root: str | list[str], *, quiet: bool = False, dry_run: bool = False
 ) -> int:
@@ -182,7 +195,8 @@ def run_extract_art(
     roots = as_roots(root)
     extracted = 0
     skipped = 0
-    failed = 0
+    missing = 0
+    write_errors = 0
 
     if not quiet:
         print(f"Scanning for missing cover art under: {', '.join(roots)}")
@@ -210,24 +224,24 @@ def run_extract_art(
                 extracted += 1
             else:
                 try:
-                    with open(output_path, "wb") as f:
-                        f.write(image_data)
+                    _write_cover(output_path, image_data)
                     if not quiet:
                         print(f"  -> Extracted art to {output_path}")
                     extracted += 1
                 except OSError as e:
-                    print(f"  [!] Write failed: {e}")
-                    failed += 1
+                    print(f"error: could not write {output_path}: {e}", file=sys.stderr)
+                    write_errors += 1
         else:
             if not quiet:
                 print("  [!] No embedded art found in any audio file.")
-            failed += 1
+            missing += 1
 
     if not quiet:
         print(
-            f"\nDone. Extracted: {extracted}  Skipped (art exists): {skipped}  No art found: {failed}"
+            f"\nDone. Extracted: {extracted}  Skipped (art exists): {skipped}  "
+            f"No art found: {missing}  Write failures: {write_errors}"
         )
-    return 0
+    return 1 if write_errors else 0
 
 
 # =====================================
@@ -307,7 +321,7 @@ def run_missing_art(root: str | list[str], output: str, *, quiet: bool = False) 
 
     if not quiet:
         if out_path != STDOUT_REPORT:
-            print(f"nResults written to: {out_path}")
+            print(f"\nResults written to: {out_path}")
         print(f"  No art at all: {len(no_art_at_all)}")
         print(f"  Embedded only (no folder art): {len(embedded_only)}")
     return 0
@@ -599,18 +613,32 @@ def _looks_like_image(data: bytes) -> str | None:
     return None
 
 
-def _http_get(url: str) -> bytes:
-    """One GET with a UA and a hard timeout. Only https is allowed: the
-    fetch seam takes URLs from an API response, and a non-https value must
-    be rejected, not dereferenced. Module-level so tests can stub it."""
-    scheme = urllib.parse.urlsplit(url).scheme
-    if scheme != "https":
+_MAX_FETCH_BYTES = 8 * 1024 * 1024
+
+
+def _require_https(url: str) -> None:
+    if urllib.parse.urlsplit(url).scheme != "https":
         raise ValueError(f"refusing non-https artwork URL: {url!r}")
+
+
+class _HTTPSOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _require_https(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _http_get(url: str) -> bytes:
+    """Read a bounded HTTPS response from the search or image server."""
+    _require_https(url)
     req = urllib.request.Request(
         url, headers={"User-Agent": f"lattice-music/{_embed_user_agent()}"}
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return resp.read()
+    opener = urllib.request.build_opener(_HTTPSOnlyRedirect())
+    with opener.open(req, timeout=15) as resp:
+        data = resp.read(_MAX_FETCH_BYTES + 1)
+    if len(data) > _MAX_FETCH_BYTES:
+        raise ValueError("artwork response exceeded the download limit")
+    return data
 
 
 def _embed_user_agent() -> str:
@@ -625,8 +653,8 @@ _ITUNES_SEARCH = "https://itunes.apple.com/search?term={term}&entity=album&limit
 def fetch_art_for_dir(dirpath: str, first_audio: str) -> str | None:
     """Fetch a cover for one bare album folder from the iTunes Search API
     (artist + album tags of the folder's first audio file) and write it as
-    cover.jpg. Returns the cover path on success, None on any refusal or
-    failure (missing tags, no result, non-image bytes, download error)."""
+    cover.jpg. Returns the cover path on success or None for a lookup miss,
+    invalid response, or download error. A local write error propagates."""
     try:
         tags = get_all_tags(first_audio)
     except Exception:
@@ -648,11 +676,7 @@ def fetch_art_for_dir(dirpath: str, first_audio: str) -> str | None:
     if mime is None:
         return None
     out_path = os.path.join(dirpath, "cover.jpg")
-    try:
-        with open(out_path, "wb") as f:
-            f.write(img)
-    except OSError:
-        return None
+    _write_cover(out_path, img)
     return out_path
 
 
@@ -754,7 +778,7 @@ def run_embed_art(
             return 1
 
     def log(msg: str) -> None:
-        if not json_mode:
+        if not quiet and not json_mode:
             ui.tqdm.write(msg)
         if log_fh is not None:
             ts = datetime.now().isoformat(timespec="seconds")
@@ -765,59 +789,40 @@ def run_embed_art(
         # per folder during the apply pass, never held for the whole tree.
         worklist: list[tuple[str, str]] = []  # (filepath, ext)
         cover_of: dict[str, str] = {}  # dirpath -> cover path (scan-time)
-        fetched = 0
+        fetch_plan: dict[str, tuple[str, list[tuple[str, str]]]] = {}
         bare_dirs = 0
         for _r, dirpath, _dirs, files in iter_audio_dirs(root):
             audio = sorted(f for f in files if is_audio(f))
             if not audio:
                 continue
             cover = _find_cover_file(dirpath)
-            if cover is None:
-                has_embedded = False
-                for f in audio:
-                    extractor = _ART_EXTRACTORS.get(os.path.splitext(f)[1].lower())
-                    if extractor and extractor(os.path.join(dirpath, f)) is not None:
-                        has_embedded = True
+            missing_art: list[tuple[str, str]] = []
+            has_embedded = False
+            for f in audio:
+                ext = os.path.splitext(f)[1].lower()
+                extractor = _ART_EXTRACTORS.get(ext)
+                if extractor is None:
+                    continue
+                filepath = os.path.join(dirpath, f)
+                if extractor(filepath) is None:
+                    missing_art.append((filepath, ext))
+                else:
+                    has_embedded = True
+                    if cover is None:
                         break
+            if cover is None:
                 if has_embedded:
                     continue
                 bare_dirs += 1
-                if not fetch:
-                    continue
-                first_audio = os.path.join(dirpath, audio[0])
-                if dry_run:
-                    # A dry run must not write cover.jpg files; the [fetch]
-                    # line is the whole fetch preview.
-                    if not json_mode:
+                if fetch:
+                    fetch_plan[dirpath] = (os.path.join(dirpath, audio[0]), missing_art)
+                    if not quiet and not json_mode:
                         print(f"  [fetch] {dirpath}")
-                    fetched += 1
-                    continue
-                got = fetch_art_for_dir(dirpath, first_audio)
-                if got is None:
-                    log(f"  [!] no cover found for {dirpath}")
-                    continue
-                fetched += 1
-                cover = got
-                cover_of[dirpath] = got
-                log(f"  fetched cover.jpg for {dirpath}")
-                # Fall through: the fetched cover joins the embed planning
-                # below, so --apply --fetch embeds it in the same run.
             else:
                 cover_of[dirpath] = cover
-            for f in audio:
-                ext = os.path.splitext(f)[1].lower()
-                filepath = os.path.join(dirpath, f)
-                extractor = _ART_EXTRACTORS.get(ext)
-                if not extractor:
-                    continue
-                try:
-                    has_art = extractor(filepath) is not None
-                except Exception:
-                    has_art = False
-                if not has_art:
-                    worklist.append((filepath, ext))
+                worklist.extend(missing_art)
 
-        if not worklist and not fetched:
+        if not worklist and not fetch_plan:
             if json_mode:
                 print(
                     json_summary(
@@ -833,11 +838,11 @@ def run_embed_art(
                     ),
                     end="",
                 )
-            else:
+            elif not quiet:
                 print(ui.success("No files need cover art embedded. Nothing to do."))
             return 0
 
-        if not json_mode:
+        if not quiet and not json_mode:
             head = "[DRY RUN] " if dry_run else ""
             print(
                 f"{head}{len(worklist)} file(s) missing embedded art in folders "
@@ -858,41 +863,59 @@ def run_embed_art(
                         {
                             "files_missing_art": len(worklist),
                             "embedded": 0,
-                            "fetched_covers": fetched,
+                            "fetched_covers": len(fetch_plan),
                             "errors": 0,
                         },
                     ),
                     end="",
                 )
                 return 0
-            print("\nDry run: no files modified.")
+            if not quiet:
+                print("\nDry run: no files modified.")
             return 0
 
         if not assume_yes and not json_mode and sys.stdin.isatty():
+            prompt = f"Embed the folder art into {len(worklist)} file(s)?"
+            if fetch_plan:
+                prompt = f"Fetch covers for {len(fetch_plan)} folder(s) and embed available art?"
             try:
-                proceed = confirm(
-                    f"\nEmbed the folder art into {len(worklist)} file(s)?",
-                    danger=True,
-                )
+                proceed = confirm(f"\n{prompt}", danger=True)
             except EOFError:
                 proceed = False
             if not proceed:
                 log("Aborted by user; no files modified.")
                 return 0
 
-        log(f"Embedding folder art into {len(worklist)} file(s) under {root}")
-        embedded = 0
         errors = 0
+        fetched = 0
+        for dirpath, (first_audio, missing_art) in fetch_plan.items():
+            try:
+                cover = fetch_art_for_dir(dirpath, first_audio)
+            except OSError as e:
+                print(
+                    f"error: could not write cover art in {dirpath}: {e}",
+                    file=sys.stderr,
+                )
+                log(f"  [!] cover write failed in {dirpath}: {e}")
+                errors += 1
+                continue
+            if cover is None:
+                log(f"  [!] no cover found for {dirpath}")
+                continue
+            fetched += 1
+            cover_of[dirpath] = cover
+            worklist.extend(missing_art)
+            log(f"  fetched cover.jpg for {dirpath}")
+
+        if worklist:
+            log(f"Embedding folder art into {len(worklist)} file(s) under {root}")
+        embedded = 0
         pbar = _make_pbar(len(worklist), ui.info("Embedding art"), quiet)
         img_cache: dict[str, tuple[bytes, str]] = {}
         for filepath, ext in worklist:
             dirpath = os.path.dirname(filepath)
             if dirpath not in img_cache:
-                cover = cover_of.get(dirpath)
-                if cover is None:
-                    errors += 1
-                    pbar.update(1)
-                    continue
+                cover = cover_of[dirpath]
                 try:
                     with open(cover, "rb") as cf:
                         data = cf.read()
