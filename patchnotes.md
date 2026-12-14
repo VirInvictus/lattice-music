@@ -1,5 +1,12 @@
 # lattice-music Patch Notes
 
+## v6.8.5 (2026-12-13): Preserve compilation tags during cleanup
+
+- Keep a compilation's album artist when the track artist matches a different artist folder. Use the final artist folder names and surviving files to choose the same artist spelling in preview and apply.
+- Skip hidden directories during cleanup and exclude deleted tracks and merged-away folders from later dry-run passes, even when a parent directory was renamed.
+
+Tracks #37.
+
 ## v6.8.4 (2026-12-13): Protect filed ratings during import
 
 - Limit the ingest rating strip to its top-level inbox, including a custom name such as `Incoming`. Refuse overlapping protected roots and audio links into protected files during a strip. Empty rating worklists skip confirmation and preview failures exit nonzero.

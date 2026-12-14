@@ -1,3 +1,6 @@
+import contextlib
+import io
+import json
 import re
 import shutil
 import struct
@@ -13,6 +16,7 @@ from unittest import mock
 # passes via lattice.modes.clean, against tempfile trees.
 from lattice import norm
 from lattice.modes import clean
+from lattice.vfs import VirtualFS
 
 
 class NormalizeNameTests(unittest.TestCase):
@@ -85,6 +89,17 @@ class ConsolidateTests(unittest.TestCase):
         groups = clean.find_groups(self.root, run)
         run.close()
         self.assertEqual(groups, [])
+
+    def test_merge_leaves_hidden_subdirectories_in_place(self):
+        source = _make_dir(self.root, "Source", {"song.mp3": b"audio"})
+        target = _make_dir(self.root, "Target", {})
+        hidden = _make_dir(source, ".testing", {"song.mp3": b"private copy"})
+        run = self._run()
+        clean.merge_dir(source, target, run)
+        run.close()
+        self.assertEqual((hidden / "song.mp3").read_bytes(), b"private copy")
+        self.assertFalse((target / ".testing").exists())
+        self.assertTrue((target / "song.mp3").exists())
 
     def test_non_colliding_merge_into_larger(self):
         canon = _make_dir(self.root, "Album", {"01.flac": b"x", "02.flac": b"y"})
@@ -766,6 +781,26 @@ class DryRunCreationModelTests(unittest.TestCase):
         run.close()
         self.assertEqual(groups, [])  # its variant no longer forms a group
 
+    def test_explicit_removal_wins_over_an_ancestor_rename(self):
+        root = self.base
+        artist = _make_dir(
+            root, "Old Artist", {"drop.mp3": b"duplicate", "keep.mp3": b"keep"}
+        )
+        album = _make_dir(artist, "Empty Album", {})
+        moved_album = _make_dir(artist, "Moved Album", {"other.mp3": b"audio"})
+        vfs = VirtualFS(dry_run=True)
+        vfs.rename(artist, root / "Artist")
+        vfs.unlink(artist / "drop.mp3")
+        self.assertTrue(vfs.rmdir(album))
+        self.assertFalse(vfs.survives(artist / "drop.mp3"))
+        self.assertFalse(vfs.survives(album))
+        self.assertTrue(vfs.survives(artist / "keep.mp3"))
+
+        moved = moved_album / "other.mp3"
+        vfs.move(moved, artist / "other.mp3")
+        self.assertTrue(vfs.rmdir(moved_album))
+        self.assertTrue(vfs.survives(moved))
+
 
 class NormalizeTagsMergeTests(_RunCase):
     """Library-wide Pass 4 composed with an artist-folder merge (authority)."""
@@ -860,6 +895,68 @@ class NormalizeTagsMergeTests(_RunCase):
 
 
 class LibraryWideTagTests(_RunCase):
+    def test_global_artist_authority_preserves_compilation_album_artist(self):
+        (self.root / "Cursive").mkdir()
+        track = self.root / "Various Artists" / "Soundtrack" / "01.mp3"
+        _mp3(track, artist="cursive", albumartist="Various Artists")
+        run = self._run()
+        clean.normalize_tags(run)
+        run.close()
+        tags = ID3(track)
+        self.assertEqual(tags["TPE1"].text, ["Cursive"])
+        self.assertEqual(tags["TPE2"].text, ["Various Artists"])
+
+    def test_renamed_global_artist_authority_matches_preview_and_apply(self):
+        artist = self.root / "Rock" / "Artist’s Band" / "Album" / "01.mp3"
+        _mp3(artist, artist="Artist's Band", albumartist="Artist's Band")
+        track = self.root / "Rock" / "Various Artists" / "Soundtrack" / "02.mp3"
+        _mp3(track, artist="Artist's Band", albumartist="Various Artists")
+        outputs = []
+        for dry_run in (True, False):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = clean.run_clean(
+                    self.root,
+                    dry_run=dry_run,
+                    normalize_names=True,
+                    normalize_tags=True,
+                    layout="{genre}/{artist}/{album}",
+                    quiet=True,
+                    json_mode=True,
+                )
+            self.assertEqual(rc, 0)
+            outputs.append(json.loads(out.getvalue())["counts"])
+        self.assertEqual(outputs[0]["tags_rewritten"], outputs[1]["tags_rewritten"])
+        self.assertNotIn(
+            "TAG: Rock/Various Artists/Soundtrack/02.mp3",
+            self.log.read_text(),
+        )
+        self.assertEqual(ID3(track)["TPE1"].text, ["Artist's Band"])
+
+    def test_apply_all_skips_audio_and_normalizes_visible_controls(self):
+        hidden_tracks = [
+            self.root / ".testing" / "Artist" / "Album" / "Side’s.mp3",
+            self.root / "Artist" / ".testing" / "Album" / "Side’s.mp3",
+        ]
+        visible = self.root / "Artist" / "Album" / "Side’s.mp3"
+        for track in [*hidden_tracks, visible]:
+            _mp3(track, artist="Artist", albumartist="Artist", title="Side’s")
+        before = {track: track.read_bytes() for track in hidden_tracks}
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = clean.run_clean(
+                self.root,
+                dry_run=False,
+                normalize_names=True,
+                normalize_filenames=True,
+                normalize_tags=True,
+                quiet=True,
+            )
+        self.assertEqual(rc, 0)
+        for track, contents in before.items():
+            self.assertEqual(track.read_bytes(), contents)
+        renamed = visible.with_name("Side's.mp3")
+        self.assertFalse(visible.exists())
+        self.assertEqual(ID3(renamed)["TIT2"].text, ["Side's"])
+
     def test_folds_without_any_merge(self):
         # No merge, no authority: title/album/artist still get a typographic fold.
         p = self.root / "Artist" / "Album" / "01.mp3"

@@ -65,7 +65,7 @@ from lattice.norm import (
     tag_dedupe,
     tag_fold,
 )
-from lattice.utils import json_summary
+from lattice.utils import iter_audio_dirs, json_summary
 from lattice.vfs import VirtualFS
 
 # Containers whose title/album/artist/albumartist the tag pass can rewrite. Other
@@ -281,6 +281,8 @@ def merge_dir(source: Path, target: Path, run: Run) -> None:
     and size checks go through the Run's virtual-aware views so a dry-run
     makes the same decisions the apply run will."""
     for item in list(source.iterdir()):
+        if item.name.startswith(".") and item.is_dir():
+            continue
         target_item = target / item.name
         if run._exists(target_item):
             if item.is_dir() and run._is_dir(target_item):
@@ -474,12 +476,13 @@ def _normalize_file_name(path: Path, run: Run) -> None:
 def normalize_tree(root: Path, run: Run, do_folders: bool, do_files: bool) -> None:
     """Bottom-up rename of folder names (every depth) and/or audio file names to
     their canonical_render form. Files in a directory are renamed before the
-    directory itself, and directories before their parents (os.walk topdown=False),
+    directory itself, and directories before their parents,
     so captured paths stay valid through an apply run. Rename-only: merging is
     Passes 1-2' job. `--normalize-names` drives folders, `--normalize-filenames`
     drives files; either may run alone."""
     alive_origins = set(run.created.values())
-    for dirpath, _dirnames, filenames in list(os.walk(root, topdown=False)):
+    visible = sorted(iter_audio_dirs(root), key=lambda item: -len(Path(item[1]).parts))
+    for _root, dirpath, _dirnames, filenames in visible:
         d = Path(dirpath)
         # Dry-run: skip folders (and their contents) an earlier pass merged
         # away; the apply run would not find them here. A folder Pass 1
@@ -499,7 +502,6 @@ def normalize_tree(root: Path, run: Run, do_folders: bool, do_files: bool) -> No
         if (
             do_folders
             and d != root
-            and not d.name.startswith(".")
             and d not in alive_origins  # already renamed by an earlier pass
         ):
             _normalize_folder_name(d, run)
@@ -527,23 +529,23 @@ def _planned_tag_values(
 
     artist = out.get("artist", cur.get("artist"))
     albumartist = out.get("albumartist", cur.get("albumartist"))
+    album_authority = authority
 
-    # If the file isn't in a renamed/merged artist folder, use the global authority if available.
     if not authority and global_artist_authority and artist and artist[0]:
         base = _base_artist(artist[0])
         norm_base = normalize_name(base)
-        if norm_base in global_artist_authority:
-            authority = global_artist_authority[norm_base]
+        authority = global_artist_authority.get(norm_base)
+        if not albumartist or (
+            len(albumartist) == 1 and normalize_name(albumartist[0]) == norm_base
+        ):
+            album_authority = authority
 
     if authority:
-        # Deliberate collapse: under a merged/renamed artist folder the
-        # surviving folder name IS the artist, so a multi-valued artist tag
-        # becomes the single canonical value (guest credit preserved).
         new_artist = [canon_track_artist(artist[0] if artist else "", authority)]
         if artist is None or new_artist != artist:
             out["artist"] = new_artist
-        if albumartist is None or [authority] != albumartist:
-            out["albumartist"] = [authority]
+    if album_authority and albumartist != [album_authority]:
+        out["albumartist"] = [album_authority]
 
     return out
 
@@ -716,24 +718,35 @@ def normalize_tags(run: Run) -> None:
         for folder in folders
     }
 
-    # Build a library-wide global artist authority from all artist-level folders.
-    # If multiple unmerged folders normalize to the same name (e.g. they are in
-    # different parent directories), pick the one with the most files.
-    global_artist_authority: dict[str, str] = {}
-    artist_folders: dict[str, list[Path]] = {}
-    for p in run.root.rglob("*"):
-        if not p.is_dir() or not run._survives(p):
+    # Group surviving files at the destination artist, even when the preview
+    # still reads their tags from an original folder.
+    artist_destinations = {
+        folder: folders[0] for _name, folders in run.tag_targets for folder in folders
+    }
+    artist_counts: dict[Path, int] = {}
+    files: list[Path] = []
+    for _root, dirpath, _dirs, names in iter_audio_dirs(run.root):
+        directory = Path(dirpath)
+        before = len(files)
+        for name in names:
+            path = directory / name
+            if run._survives(path) and path.is_file():
+                files.append(path)
+        relative = directory.relative_to(run.root)
+        if len(relative.parts) < run.artist_depth:
             continue
-        if run._is_artist_level(p):
-            key = normalize_name(p.name)
-            artist_folders.setdefault(key, []).append(p)
+        artist_dir = run.root.joinpath(*relative.parts[: run.artist_depth])
+        destination = artist_destinations.get(artist_dir, artist_dir)
+        if artist_dir in artist_destinations or run._survives(artist_dir):
+            artist_counts[destination] = artist_counts.get(destination, 0) + (
+                len(files) - before
+            )
 
-    for key, paths in artist_folders.items():
-        if len(paths) == 1:
-            global_artist_authority[key] = paths[0].name
-        else:
-            paths_sorted = sorted(paths, key=lambda p: (-file_count(p), p.name))
-            global_artist_authority[key] = paths_sorted[0].name
+    global_artist_authority: dict[str, str] = {}
+    for folder in sorted(
+        artist_counts, key=lambda path: (-artist_counts[path], path.name)
+    ):
+        global_artist_authority.setdefault(normalize_name(folder.name), folder.name)
 
     def resolve_authority(p: Path) -> str | None:
         for parent in p.parents:
@@ -745,11 +758,7 @@ def normalize_tags(run: Run) -> None:
     show_progress = sys.stderr.isatty()
     seen: set[str] = set()
     scanned = 0
-    for f in sorted(run.root.rglob("*")):
-        if not f.is_file():
-            continue
-        if not run._survives(f):
-            continue  # dry-run: dropped or merged away by an earlier pass
+    for f in sorted(files):
         ext = f.suffix.lower()
         if ext not in AUDIO_EXT and ext not in TAGGABLE_EXT:
             continue

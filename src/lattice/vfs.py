@@ -72,11 +72,10 @@ class VirtualFS:
         bytes live on under a new name, so later passes must still preview
         them, at their current on-disk path); False for merged-away or
         unlinked paths. Always True during an apply run (both sets empty)."""
-        lineage = (p, *p.parents)
-        if not any(q in self.removed for q in lineage):
-            return True
-        alive = set(self.created.values())
-        return any(q in alive for q in lineage)
+        for path in (p, *p.parents):
+            if path in self.removed:
+                return path in self.created.values()
+        return True
 
     # ------- guarded ops (record virtual state in a dry-run, perform for real
     # otherwise) -------
