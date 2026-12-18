@@ -1,5 +1,7 @@
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from lattice import config
@@ -39,6 +41,29 @@ class LibraryRootExpansionTests(unittest.TestCase):
         with mock.patch.object(config, "load_config", return_value={}):
             self.assertIsNone(config.get_library_root())
             self.assertEqual(config.get_library_roots(), [])
+
+
+class AtomicSaveTests(unittest.TestCase):
+    def test_save_writes_atomically_and_leaves_no_temp(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "config.json"
+            with mock.patch.object(config, "CONFIG_FILE", str(cfg)):
+                config.save_config({"library_root": "/x"})
+            self.assertEqual(
+                __import__("json").loads(cfg.read_text(encoding="utf-8")),
+                {"library_root": "/x"},
+            )
+            self.assertEqual(list(Path(td).iterdir()), [cfg])
+
+    def test_parse_error_probe(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "config.json"
+            with mock.patch.object(config, "CONFIG_FILE", str(cfg)):
+                self.assertIsNone(config.config_parse_error())
+                cfg.write_text("{,}", encoding="utf-8")
+                self.assertIsNotNone(config.config_parse_error())
+                cfg.write_text("{}", encoding="utf-8")
+                self.assertIsNone(config.config_parse_error())
 
 
 if __name__ == "__main__":

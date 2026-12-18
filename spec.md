@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.9.0\
+**Version:** 6.10.0\
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT
@@ -205,12 +205,14 @@ only with `--verbose`. The process exit code is `1` only when at least one file
 is CORRUPT. A scan with no decoder available (ffmpeg missing, or neither flac
 nor ffmpeg for FLAC) exits `2` instead of reporting unverified files as OK.
 
-The FLAC and MP3 integrity scans support `--resume`: each run persists its
+All five integrity scans (FLAC, MP3, Opus, WAV, WMA) support `--resume`: each run persists its
 verdicts to a transient `<output>.progress.json` beside the report, an
 interrupted run leaves that state behind, and a resumed run reuses recorded
 verdicts (only when the verification tool and roots are unchanged) and scans
 only the remainder, still producing the full report. Verdicts recorded for
-files that no longer exist do not ride the resume into the report. A
+files that no longer exist, or whose size or mtime moved since they were
+recorded (a repaired or re-encoded file), do not ride the resume into the
+report; entries without the freshness stats (an older cache) re-verify too. A
 completed scan deletes the state. A stdout report (the default)
 anchors no state file, so a stdout run persists nothing and `--resume`
 without `--output` refuses with exit 2.

@@ -22,6 +22,10 @@ class TagBundle(NamedTuple):
     duration_s: float | None = None
     bitrate_kbps: int | None = None
     year: int | None = None
+    # The file the bundle came from: the --where layout fallback needs the
+    # path to derive artist/album for tracks whose tags are missing (the
+    # bundle itself stays positional-compatible; this is trailing).
+    path: str | None = None
 
 
 class ReplayGainStatus(NamedTuple):
@@ -182,7 +186,7 @@ def read_tags_and_replaygain(
     file twice (once for the tags, once for the gains), doubling the disk
     opens and the mutagen parsing on the walks that touch every file."""
     if not HAVE_MUTAGEN_BASE:
-        return (TagBundle(), ReplayGainStatus(), (None, None))
+        return (TagBundle(path=file_path), ReplayGainStatus(), (None, None))
     try:
         audio = MutagenFile(file_path)
     except Exception:
@@ -398,7 +402,7 @@ def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
     seam hands in an already-open container (the snapshot/export single-open
     path); the sentinel default keeps the public behavior identical."""
     if not HAVE_MUTAGEN_BASE:
-        return TagBundle()
+        return TagBundle(path=file_path)
 
     title = artist = album = genre = None
     trackno: int | None = None
@@ -414,7 +418,7 @@ def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
             _audio = MutagenFile(file_path)
         audio = _audio
         if not audio:
-            return TagBundle()
+            return TagBundle(path=file_path)
 
         # Extract duration and bitrate from audio.info
         info = getattr(audio, "info", None)
@@ -429,8 +433,12 @@ def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
         ext = os.path.splitext(file_path)[1].lower()
         tags = getattr(audio, "tags", {}) or {}
 
-        if ext == ".mp3":
-            # ID3 tags — accessible via audio.tags from MutagenFile
+        if ext in (".mp3", ".wav"):
+            # ID3 tags — accessible via audio.tags from MutagenFile. A .wav
+            # carries an ID3 block exactly like an MP3 (mutagen's WAVE
+            # exposes it the same way); excluding it left ID3-tagged WAVs
+            # with only the generic album/year fallbacks and no title,
+            # artist, track, genre, or rating.
             if not tags:
                 return TagBundle(
                     title,
@@ -441,6 +449,7 @@ def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
                     rating,
                     duration_s,
                     bitrate_kbps,
+                    path=file_path,
                 )
 
             if hasattr(tags, "get"):
@@ -576,5 +585,14 @@ def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
     year = _year_from_tags(tags) if tags else None
 
     return TagBundle(
-        title, artist, trackno, album, genre, rating, duration_s, bitrate_kbps, year
+        title,
+        artist,
+        trackno,
+        album,
+        genre,
+        rating,
+        duration_s,
+        bitrate_kbps,
+        year,
+        path=file_path,
     )

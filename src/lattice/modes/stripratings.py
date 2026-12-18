@@ -264,6 +264,27 @@ def _rating_target_error(
     return None
 
 
+def _refuse_unparseable_config(dry_run: bool) -> int | None:
+    """The fail-closed gate (issue #48, Option A): a real run must never
+    trust the {} default when the config file exists but cannot be parsed —
+    a stray comma would silently erase rating_protected_roots. Dry-run
+    previews only warn (load_config already does)."""
+    if dry_run:
+        return None
+    from lattice.config import CONFIG_FILE, config_parse_error
+
+    broken = config_parse_error()
+    if broken is None:
+        return None
+    print(
+        f"error: refusing the rating write: {CONFIG_FILE} exists but cannot "
+        f"be parsed ({broken}); rating_protected_roots cannot be trusted. "
+        "Fix or remove the config file first.",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def run_stripratings(
     root,
     *,
@@ -297,6 +318,9 @@ def run_stripratings(
     blocked: seeing what a strip WOULD do is always safe.
     """
     root = os.path.expanduser(str(root))
+    refused = _refuse_unparseable_config(dry_run)
+    if refused is not None:
+        return refused
     protected_paths: list[Path] = []
     if not dry_run:
         from lattice.config import get_rating_protected_roots
@@ -568,6 +592,10 @@ def run_rerate(
     if not os.path.isdir(root):
         print(f"[!] Directory not found: {root}", file=sys.stderr)
         return 1
+
+    refused = _refuse_unparseable_config(dry_run)
+    if refused is not None:
+        return refused
 
     if log_path is None:
         log_path = os.path.join(root, "rerate.log")

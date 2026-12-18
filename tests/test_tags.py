@@ -256,5 +256,37 @@ class VorbisRatingSelectionTests(unittest.TestCase):
         self.assertEqual(get_all_tags(self.path).rating, 4.0)
 
 
+class WavId3Tests(unittest.TestCase):
+    """A .wav carries an ID3 block exactly like an MP3; excluding it left
+    ID3-tagged WAVs with only album/year fallbacks."""
+
+    def test_id3_tagged_wav_exposes_full_tags(self):
+        import wave
+
+        from mutagen.id3 import TALB, TIT2, TPE1, TRCK
+        from mutagen.wave import WAVE
+
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "track.wav")
+            with wave.open(p, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(8000)
+                w.writeframes(b"\x00\x00" * 800)
+            audio = WAVE(p)
+            audio.add_tags()
+            audio.tags.add(TIT2(encoding=3, text="Song"))
+            audio.tags.add(TPE1(encoding=3, text="Artist"))
+            audio.tags.add(TALB(encoding=3, text="Album"))
+            audio.tags.add(TRCK(encoding=3, text="7"))
+            audio.save()
+            bundle = get_all_tags(p)
+            self.assertEqual(bundle.title, "Song")
+            self.assertEqual(bundle.artist, "Artist")
+            self.assertEqual(bundle.trackno, 7)
+            self.assertEqual(bundle.album, "Album")
+            self.assertEqual(bundle.path, p)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -270,6 +270,78 @@ class EarlyReturnJsonTests(unittest.TestCase):
         self.assertEqual(doc["counts"]["albums"], 0)
 
 
+class UnsupportedFlagRefusalTests(unittest.TestCase):
+    """The applicability net (issue #48, Option A): a mode-specific flag on a
+    mode that does not accept it refuses with exit 2 instead of silently
+    doing nothing."""
+
+    def _run(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cli.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_rule_on_stats_refuses(self):
+        rc, out, err = self._run(["--stats", "--rule", "rating >= 4", "--json"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("--rule", err)
+
+    def test_output_on_clean_refuses(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, _out, err = self._run(["--clean", td, "--output", "x.txt"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--output", err)
+
+    def test_accepted_flags_still_pass(self):
+        rc, _out, err = self._run(
+            [
+                "--stats",
+                str(Path(__file__).parent / "fixtures" / "library"),
+                "--json",
+                "--where",
+                "rating >= 0",
+                "--layout",
+                "{artist}/{album}",
+            ]
+        )
+        self.assertEqual(rc, 0)
+        # stderr carries the progress bar, never an error line
+        self.assertNotIn("error:", err)
+
+
+class FailClosedConfigTests(unittest.TestCase):
+    """The rating write passes refuse when the config file exists but cannot
+    be parsed: a stray comma must not silently erase rating_protected_roots
+    (issue #48, Option A)."""
+
+    def _patch_config(self, td, body):
+        return (
+            mock.patch("lattice.config.CONFIG_FILE", str(Path(td) / "config.json")),
+            body,
+        )
+
+    def test_apply_refuses_on_unparseable_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "config.json"
+            cfg.write_text('{"rating_protected_roots": ["/x",}', encoding="utf-8")
+            with mock.patch("lattice.config.CONFIG_FILE", str(cfg)):
+                from lattice.modes.stripratings import run_stripratings
+
+                rc = run_stripratings(td, dry_run=False, quiet=True)
+            self.assertEqual(rc, 2)
+
+    def test_dry_run_warns_but_runs(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "config.json"
+            cfg.write_text("{,}", encoding="utf-8")
+            with mock.patch("lattice.config.CONFIG_FILE", str(cfg)):
+                from lattice.modes.stripratings import run_stripratings
+
+                rc = run_stripratings(td, dry_run=True, quiet=True)
+            self.assertEqual(rc, 0)
+
+
 class FirstRunPromptTests(unittest.TestCase):
     """The first-run prompt must not persist a typo: a non-directory is
     re-asked, and only a real directory reaches config.json (the saved

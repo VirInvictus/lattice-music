@@ -700,7 +700,17 @@ class HealthScoreRunTests(unittest.TestCase):
             return out
 
         def fake_map(fn, paths, pbar=None, workers=None):
-            return {p: _rg(rg_gain) for p in paths}
+            # run_health/_score read through read_tags_and_replaygain since
+            # v6.10.0 (one open per file): the fake returns its triple shape.
+            out = {}
+            for p in paths:
+                parent = os.path.dirname(p)
+                out[p] = (
+                    bundles_by_dir[parent][os.path.basename(p)],
+                    _rg(rg_gain),
+                    (None, None),
+                )
+            return out
 
         return (
             mock.patch.object(audit_module, "read_tags_concurrent", fake_tags),
@@ -1042,6 +1052,58 @@ class RunJunkFrameAuditTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             report = out.read_text(encoding="utf-8")
             self.assertIn("MP3s with ID3v2: 3   With findings: 1", report)
+
+
+class ScopedTotalsTests(unittest.TestCase):
+    """--where-scoped audits report the matched count, not an unqualified
+    whole-library total (issue #50)."""
+
+    def test_tag_audit_report_carries_the_scope_note(self):
+        with tempfile.TemporaryDirectory() as td:
+            album = Path(td) / "A" / "Album"
+            album.mkdir(parents=True)
+            track = album / "01.mp3"
+            shutil.copy(
+                Path(__file__).parent
+                / "fixtures"
+                / "library"
+                / "Cursive"
+                / "Domestica"
+                / "01 - The Casualty.mp3",
+                track,
+            )
+            out = Path(td) / "tags.txt"
+            from lattice.tags import get_all_tags
+
+            genre = get_all_tags(str(track)).genre
+            rc = audit_module.run_tag_audit(
+                [str(td)],
+                str(out),
+                quiet=True,
+                where=lambda t: t.genre == genre,
+            )
+            self.assertEqual(rc, 0)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("--where scoped: 1 of 1", report)
+
+    def test_unscoped_report_has_no_scope_note(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "tags.txt"
+            rc = audit_module.run_tag_audit([str(td)], str(out), quiet=True)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("--where scoped", out.read_text(encoding="utf-8"))
+
+
+class TrackGapCapTests(unittest.TestCase):
+    def test_implausible_track_number_does_not_allocate(self):
+        import time
+
+        t0 = time.perf_counter()
+        findings = audit_module._track_number_findings([1, 20240101], 2)
+        self.assertLess(time.perf_counter() - t0, 1.0)
+        self.assertTrue(
+            any("implausible track number" in f for f in findings), findings
+        )
 
 
 if __name__ == "__main__":

@@ -374,5 +374,53 @@ class ScanDeterminismTests(unittest.TestCase):
         self.assertEqual(pbar.n, count_audio_files([FIXTURE]))
 
 
+class WingCollisionTests(unittest.TestCase):
+    """Distinct genres can sanitize to the same filename stem ("Alt.Rock" and
+    "Alt Rock" both became Alt_Rock); the second used to silently overwrite
+    the first genre's wing file."""
+
+    def _tree(self, root):
+        # Two single-track "albums" whose genre tags collide after sanitize.
+        # The wing writers read tags, so real audio is needed: copy the
+        # fixture and retag it.
+        import shutil
+
+        from mutagen.flac import FLAC
+        from lattice.modes.library import write_all_wings, write_ai_wings
+
+        src = (
+            Path(__file__).parent
+            / "fixtures"
+            / "library"
+            / "Aphex Twin"
+            / "Selected Ambient Works"
+            / "01 - Xtal.flac"
+        )
+        for genre in ("Alt.Rock", "Alt Rock"):
+            album = root / genre.replace(".", "_") / "Album"
+            album.mkdir(parents=True)
+            f = album / "01.flac"
+            shutil.copy(src, f)
+            audio = FLAC(str(f))
+            audio["genre"] = genre
+            audio.save()
+        outdir = root / "wings"
+        write_all_wings(str(root), str(outdir), quiet=True)
+        write_ai_wings(str(root), str(outdir), quiet=True)
+        return outdir
+
+    def test_colliding_genres_produce_two_files_each(self):
+        with tempfile.TemporaryDirectory() as td:
+            outdir = self._tree(Path(td))
+            libs = sorted(p.name for p in outdir.glob("*_Library.txt"))
+            ais = sorted(p.name for p in outdir.glob("*_AI.txt"))
+            self.assertEqual(len(libs), 2, libs)
+            self.assertEqual(len(ais), 2, ais)
+            # Deterministic disambiguation: the first sorted genre keeps the
+            # plain stem, the second gets -2.
+            self.assertIn("Alt_Rock_Library.txt", libs)
+            self.assertIn("Alt_Rock-2_Library.txt", libs)
+
+
 if __name__ == "__main__":
     unittest.main()

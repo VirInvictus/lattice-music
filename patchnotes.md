@@ -1,5 +1,15 @@
 # lattice-music Patch Notes
 
+## v6.10.0 (2026-12-18): Harden config, health, and resume handling
+
+- A config.json that exists but cannot be parsed warns on every read, and the rating write passes (`--stripRatings --apply`, `--rerate --apply`) refuse with exit 2 under it: a stray comma must not silently erase `rating_protected_roots`. `save_config` commits atomically through a temp file and rename.
+- A mode-specific flag passed to a mode that does not accept it (e.g. `--rule` on `--stats`, `--output` on `--clean`) refuses with exit 2 instead of being silently ignored; help.py's registry is the single source of truth for what each mode accepts.
+- `--health` and `--healthScore` walk the tree once and open each file once (the single-open reader the snapshot paths already used); `--diff` validates its snapshot before any walk, and `--exportDb` rejects a directory `--output` before scanning.
+- `--resume` keys its verdict cache on each file's size and mtime (a repaired or re-encoded file re-verifies instead of inheriting a stale verdict) and extends to `--testOpus`, `--testWAV`, and `--testWMA` on CLI and TUI.
+- `--where`-scoped audits (`--duplicates`, `--healthScore`, `--auditTags`, `--auditBitrate`, `--auditReplayGain`, `--exportDb`) report the matched count ("M of N files") like `--stats` instead of an unqualified total; `--where` gains the playlist rule engine's path-slot fallback so an untagged file matches on its folder layout; ID3-tagged `.wav` files expose their full tags; an implausible track number no longer allocates a 20M-element gap scan; colliding wing filenames ("Alt.Rock" vs "Alt Rock") disambiguate instead of overwriting.
+
+Tracks #48, #47, #49, and #50.
+
 ## v6.9.0 (2026-12-18): Route write-run output through shared helpers
 
 - New shared report sinks in `utils` (`report_writer` / `emit_report`) centralize resolve-output, parent creation, and the written-to footer, so a report reaches stdout even under `--quiet`: `--stats --json --quiet` used to print nothing, and an empty tree under `--stats --json` or `--replayGain --json` (empty tree, zero `--where` matches, all-skipped `--skip-tagged`) printed bare text or nothing instead of the machine envelope.

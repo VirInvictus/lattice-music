@@ -271,6 +271,34 @@ class ValidateStructureTests(unittest.TestCase):
         self.assertIsNone(validate_rule(rule))
 
 
+class WhereLayoutFallbackTests(unittest.TestCase):
+    """--where evaluates with the same path-slot fallback --playlist rules
+    have: an untagged file under Artist/Album matches artist == 'A'."""
+
+    def test_layout_fallback_matches_untagged_track(self):
+        from lattice.modes.playlists import compile_where
+
+        pred = compile_where(
+            "artist == 'A'",
+            layout="{artist}/{album}",
+            roots=["/lib"],
+        )
+        # A bare bundle with only the path: no artist tag at all.
+        from lattice.tags import TagBundle
+
+        self.assertTrue(pred(TagBundle(path="/lib/A/Album/01.mp3")))
+        self.assertFalse(pred(TagBundle(path="/lib/B/Album/01.mp3")))
+        # A tagged artist wins over the path slot.
+        self.assertFalse(pred(TagBundle(artist="C", path="/lib/A/Album/01.mp3")))
+
+    def test_compile_without_layout_stays_tag_only(self):
+        from lattice.modes.playlists import compile_where
+        from lattice.tags import TagBundle
+
+        pred = compile_where("artist == 'A'")
+        self.assertFalse(pred(TagBundle(path="/lib/A/Album/01.mp3")))
+
+
 class BoolOpShortCircuitTests(unittest.TestCase):
     """Guarded rules must short-circuit: _eval_node used to evaluate every
     BoolOp operand eagerly, so `duration > 0 and bitrate / duration > 1`

@@ -768,9 +768,10 @@ class FoldedScriptModeWiringTests(unittest.TestCase):
         with mock.patch.object(
             transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
         ):
-            rc, out = self._main(
-                ["--flac2opus", str(self.root), "--json", "--output", "-"]
-            )
+            # No --output: the write modes' JSON is stdout-only, and since
+            # v6.10.0 a mode-specific flag on the wrong mode refuses with
+            # exit 2 instead of being silently ignored.
+            rc, out = self._main(["--flac2opus", str(self.root), "--json"])
         self.assertEqual(rc, 0)
         doc = json.loads(out[out.index("{") :])
         self.assertEqual(doc["mode"], "flac2opus")
@@ -778,7 +779,7 @@ class FoldedScriptModeWiringTests(unittest.TestCase):
         self.assertEqual(doc["counts"]["scanned"], 1)
 
     def test_rerate_json_summary_is_parseable(self):
-        rc, out = self._main(["--rerate", str(self.root), "--json", "--output", "-"])
+        rc, out = self._main(["--rerate", str(self.root), "--json"])
         self.assertEqual(rc, 0)
         doc = json.loads(out[out.index("{") :])
         self.assertEqual(doc["mode"], "rerate")

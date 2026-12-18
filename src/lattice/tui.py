@@ -572,6 +572,7 @@ def _menu_session() -> int:
             elif result == (1, 2):
                 output = prompt_out("Output file", DEFAULT_OPUS_OUTPUT)
                 workers, ffmpeg, include_ok = _integrity_prompts()
+                resume = ask_yn("Resume an interrupted scan? (y/N)")
                 run_with_capture(
                     "Test Opus files",
                     run_opus_mode,
@@ -582,12 +583,14 @@ def _menu_session() -> int:
                     only_errors=not include_ok,
                     verbose=include_ok,
                     quiet=False,
+                    resume=resume,
                     footer=out_note(output),
                 )
 
             elif result == (1, 3):
                 output = prompt_out("Output file", DEFAULT_WAV_OUTPUT)
                 workers, ffmpeg, include_ok = _integrity_prompts()
+                resume = ask_yn("Resume an interrupted scan? (y/N)")
                 run_with_capture(
                     "Test WAV files",
                     run_wav_mode,
@@ -598,12 +601,14 @@ def _menu_session() -> int:
                     only_errors=not include_ok,
                     verbose=include_ok,
                     quiet=False,
+                    resume=resume,
                     footer=out_note(output),
                 )
 
             elif result == (1, 4):
                 output = prompt_out("Output file", DEFAULT_WMA_OUTPUT)
                 workers, ffmpeg, include_ok = _integrity_prompts()
+                resume = ask_yn("Resume an interrupted scan? (y/N)")
                 run_with_capture(
                     "Test WMA files",
                     run_wma_mode,
@@ -614,6 +619,7 @@ def _menu_session() -> int:
                     only_errors=not include_ok,
                     verbose=include_ok,
                     quiet=False,
+                    resume=resume,
                     footer=out_note(output),
                 )
 

@@ -179,12 +179,35 @@ def validate_rule(rule: str) -> str | None:
     return None
 
 
-def compile_where(rule: str):
+def _layout_for(t, roots: list[str], layout: str) -> dict:
+    """The layout slots for one track, derived from its path relative to the
+    containing scan root: the fallback that lets `artist == 'Cursive'` match
+    an untagged file under Artist/Album. A bare bundle (no path) evaluates
+    on tags alone."""
+    path = getattr(t, "path", None)
+    if not path:
+        return {}
+    for r in roots:
+        prefix = os.path.abspath(r).rstrip(os.sep) + os.sep
+        if os.path.abspath(path).startswith(prefix):
+            return parse_layout(
+                os.path.relpath(os.path.abspath(path), os.path.abspath(r)), layout
+            )
+    return {}
+
+
+def compile_where(
+    rule: str, *, layout: str | None = None, roots: list[str] | None = None
+):
     """Compile a --where rule into a TagBundle predicate, sharing the playlist
     rule engine's grammar and AST walker (one rule language in the package).
 
     The AST is parsed here, once, not per track: a --where-scoped walk used
     to re-run the regex split and ast.parse for every file on the library.
+    With `layout` and `roots`, a missing tag falls back to its path slot
+    (the same fallback --playlist rules have always had via
+    parse_layout(rel_path, layout); --where used to evaluate with no parsed
+    layout at all and miss untagged files the playlist matched).
 
     Raises RuleError with the validate_rule message when the rule can never
     evaluate; callers turn that into their own usage error."""
@@ -197,8 +220,15 @@ def compile_where(rule: str):
 
     tree = ast.parse(_pythonize_rule(rule), mode="eval")
 
-    def pred(t) -> bool:
-        return _evaluate_tree(tree, t, {})
+    if layout and roots:
+
+        def pred(t) -> bool:
+            return _evaluate_tree(tree, t, _layout_for(t, roots, layout))
+
+    else:
+
+        def pred(t) -> bool:
+            return _evaluate_tree(tree, t, {})
 
     return pred
 

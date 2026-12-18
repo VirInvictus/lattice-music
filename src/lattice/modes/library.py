@@ -292,6 +292,22 @@ def _safe_wing_name(genre: str) -> str:
     return re.sub(r"[^\w\s-]", "_", genre).strip().replace(" ", "_")
 
 
+def _wing_names(genres) -> dict[str, str]:
+    """genre -> sanitized filename stem, with deterministic disambiguation:
+    distinct genres can sanitize to the same stem ("Alt.Rock" and "Alt Rock"
+    both become Alt_Rock), and the second one used to silently overwrite the
+    first genre's wing file. First genre (sorted order) keeps the plain
+    stem; later collisions get -2, -3, ... in sorted order."""
+    names: dict[str, str] = {}
+    used: dict[str, int] = {}
+    for genre in sorted(genres):
+        stem = _safe_wing_name(genre)
+        n = used.get(stem, 0) + 1
+        used[stem] = n
+        names[genre] = stem if n == 1 else f"{stem}-{n}"
+    return names
+
+
 def write_all_wings(
     root_dir: str | list[str],
     outdir: str,
@@ -340,9 +356,10 @@ def write_all_wings(
     if not quiet:
         print(f"\nFound {len(final_wings)} genres. Writing wings...\n")
 
+    wing_names = _wing_names(final_wings)
     for genre_name in sorted(final_wings):
         artist_albums = final_wings[genre_name]
-        output = os.path.join(outdir, f"{_safe_wing_name(genre_name)}_Library.txt")
+        output = os.path.join(outdir, f"{wing_names[genre_name]}_Library.txt")
 
         if not quiet:
             album_count = sum(len(albums) for albums in artist_albums.values())
@@ -406,9 +423,10 @@ def write_ai_wings(
     if not quiet:
         print(f"\nFound {len(wings)} genres. Writing AI wings...\n")
 
+    wing_names = _wing_names(wings)
     for genre_name in sorted(wings):
         albums = sorted(wings[genre_name])
-        output = os.path.join(outdir, f"{_safe_wing_name(genre_name)}_AI.txt")
+        output = os.path.join(outdir, f"{wing_names[genre_name]}_AI.txt")
 
         if not quiet:
             print(f"→ {genre_name} ({len(albums)} albums)")
@@ -627,15 +645,9 @@ def diff_snapshot(
     RESIZED (same path, different bytes), then ADDED and REMOVED leftovers.
     The report is the whole point; nothing is written to the library."""
     roots = as_roots(root_dir)
-    # One walk serves both the total and the scan, like --snapshot.
-    audio_dirs = collect_audio_dirs(roots)
-    total = sum(len(audio) for _r, _d, audio in audio_dirs)
-    if not quiet:
-        print(f"Diffing {total} audio files against {snapshot_file}")
-    pbar = _make_pbar(total, "Diffing snapshot", quiet)
-    current = _snapshot_rows(roots, pbar, audio_dirs=audio_dirs)
-    pbar.close()
-
+    # Validate the snapshot before any walk: a typo'd --diff path must not
+    # cost a full library scan before the refusal (issue #47). An injected
+    # _baseline_rows (the ingest ritual's in-memory baseline) skips the read.
     baseline = (
         _baseline_rows if _baseline_rows is not None else _load_snapshot(snapshot_file)
     )
@@ -646,6 +658,15 @@ def diff_snapshot(
             file=sys.stderr,
         )
         return 2
+
+    # One walk serves both the total and the scan, like --snapshot.
+    audio_dirs = collect_audio_dirs(roots)
+    total = sum(len(audio) for _r, _d, audio in audio_dirs)
+    if not quiet:
+        print(f"Diffing {total} audio files against {snapshot_file}")
+    pbar = _make_pbar(total, "Diffing snapshot", quiet)
+    current = _snapshot_rows(roots, pbar, audio_dirs=audio_dirs)
+    pbar.close()
 
     moved: list[tuple[str, str]] = []
     retagged: list[tuple[str, list[str]]] = []
@@ -983,6 +1004,14 @@ def write_export_db(
             file=sys.stderr,
         )
         return 2
+    if os.path.isdir(output_file):
+        # Fail before the library scan: the old order spent a full walk to
+        # reach the sqlite open's IsADirectoryError (issue #47).
+        print(
+            f"error: --exportDb output {output_file} is a directory; pass a file path",
+            file=sys.stderr,
+        )
+        return 2
 
     # One walk serves both the total and the scan, like --snapshot.
     audio_dirs = collect_audio_dirs(roots)
@@ -995,6 +1024,14 @@ def write_export_db(
         roots, layout, pbar, where=where, audio_dirs=audio_dirs
     )
     pbar.close()
+
+    if where is not None and not quiet:
+        # The DB describes the matched subset; the stdout line must not read
+        # as a whole-library export (issue #50, matching run_stats' wording).
+        matched = sum(len(ad.songs) for ad in album_dirs)
+        print(
+            f"--where scoped: {matched} of {total_files} files made it into the export"
+        )
 
     out_path = resolve_output(output_file)
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)

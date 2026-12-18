@@ -272,6 +272,43 @@ def main(argv: list[str] | None = None) -> int:
         _reset_terminal()
 
 
+def _refuse_unsupported_flags(args: argparse.Namespace) -> int | None:
+    """The applicability net (issue #48, Option A): a mode-specific flag
+    passed to a mode that does not accept it is a usage error with one clean
+    stderr line, not a silent no-op (a typo'd --rule on --stats or --output
+    on --clean must not look like it did something). help.py's registry is
+    the single source of truth: a mode's own options plus its shared set are
+    what its dispatch reads, and tests/test_help.py pins that registry
+    against the parser. A flag only counts when its value differs from the
+    parser default (explicitly passed)."""
+    mode_entry = next(
+        (m for m in lattice_help.MODES if getattr(args, m.dest, None)), None
+    )
+    if mode_entry is None:
+        return None
+    allowed = {o.dest for o in mode_entry.own}
+    allowed |= {lattice_help.SHARED[s].dest for s in mode_entry.shared}
+    # The mode's own flag dest, every positional (positionals are not
+    # flags; the extras check further down owns the retag-genres message),
+    # and argparse's bookkeeping dests.
+    allowed |= {mode_entry.dest, "retag_genres", "pos_root", "help", "version", "root"}
+    defaults = vars(build_parser().parse_args([]))
+    unsupported = sorted(
+        k
+        for k, v in vars(args).items()
+        if k in defaults and defaults[k] != v and k not in allowed
+    )
+    if not unsupported:
+        return None
+    flags = ", ".join(f"--{k.replace('_', '-')}" for k in unsupported)
+    print(
+        f"error: {mode_entry.flag} does not accept {flags}; "
+        'see "lattice help ' + mode_entry.dest + '" for its options',
+        file=sys.stderr,
+    )
+    return 2
+
+
 def _dispatch(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
@@ -338,6 +375,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
 
     try:
         args = build_parser().parse_args(argv)
+        refused = _refuse_unsupported_flags(args)
+        if refused is not None:
+            return refused
 
         # The trailing positionals exist for --retag (DIR GENRE [GENRE...]);
         # every other mode must not silently swallow them.
@@ -388,15 +428,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            try:
-                where_pred = compile_where(args.where)
-            except RuleError as e:
-                print(f"error: invalid --where rule: {e}", file=sys.stderr)
-                return 2
-
-        # Where-scoped dispatch passes the compiled predicate; the other
-        # branches never see it.
-        where = where_pred
+        # The predicate compiles after the roots and layout resolve below:
+        # its layout fallback needs both, and --retag (which dispatches
+        # before a root walk) never carries --where.
 
         # Resolve the path-extraction layout: an explicit --layout wins,
         # otherwise fall back to the configured/default layout. (The mode flags
@@ -510,6 +544,17 @@ def _dispatch(argv: list[str] | None = None) -> int:
             else:
                 root = [os.path.abspath(".")]
 
+        # Compile the --where predicate now that roots and layout are known:
+        # its layout fallback derives missing tags from each track's path
+        # relative to its containing root.
+        if args.where is not None:
+            try:
+                where_pred = compile_where(args.where, layout=args.layout, roots=root)
+            except RuleError as e:
+                print(f"error: invalid --where rule: {e}", file=sys.stderr)
+                return 2
+        where = where_pred
+
         if args.library:
             output = args.output
             write_music_library_tree(
@@ -582,6 +627,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 only_errors=args.only_errors,
                 verbose=args.verbose,
                 quiet=args.quiet,
+                resume=args.resume,
             )
 
         if args.testWAV:
@@ -594,6 +640,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 only_errors=args.only_errors,
                 verbose=args.verbose,
                 quiet=args.quiet,
+                resume=args.resume,
             )
 
         if args.testWMA:
@@ -606,6 +653,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 only_errors=args.only_errors,
                 verbose=args.verbose,
                 quiet=args.quiet,
+                resume=args.resume,
             )
 
         if args.extractArt:

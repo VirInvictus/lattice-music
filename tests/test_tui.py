@@ -596,6 +596,7 @@ class CliTuiKwargsParityTests(unittest.TestCase):
                 "Workers": 4,
                 "ffmpeg path": "/usr/bin/ffmpeg",
                 "List passing": False,
+                "Resume": False,
             },
             main_menu=True,
         )
@@ -620,6 +621,7 @@ class CliTuiKwargsParityTests(unittest.TestCase):
                 "Workers": 4,
                 "ffmpeg path": "/usr/bin/ffmpeg",
                 "List passing": False,
+                "Resume": False,
             },
             main_menu=True,
         )
@@ -644,6 +646,7 @@ class CliTuiKwargsParityTests(unittest.TestCase):
                 "Workers": 4,
                 "ffmpeg path": "/usr/bin/ffmpeg",
                 "List passing": False,
+                "Resume": False,
             },
             main_menu=True,
         )

@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Config, health, and resume hardening | v6.10.0 (2026-12-18) | Fail-closed rating config, atomic saves, the flag-applicability net, single-open health walks, fail-fast diff/export validation, stat-keyed resume across five formats, scoped totals, and the where-layout fallback (#48, #47, #49, #50) |
 | Shared output helpers and contracts | v6.9.0 (2026-12-18) | `utils` report sinks, stats/replaygain early-return JSON, genreMap revert json/where/refusal discipline, and the flac2opus workers/prompt/quiet fixes (#57, #39, #40, #32) |
 | Integrity, audit, and parser correctness | v6.8.10 (2026-12-18) | Headerless-LOSTSYNC verdicts, resume persistence and refusals, health/score agreement, dupe grouping, R128 album verification, junk counts, and rule/parser edges (#34, #42, #43) |
 | TUI dispatch and CLI contracts | v6.8.9 (2026-12-18) | Bound TUI ingest and ffmpeg prompts, console-script terminal reset, the clean-error net, blank `--diff`, `help --help`, and validated first-run prompts (#31, #44) |

@@ -1,8 +1,9 @@
 import json
+import sys
 import os
 import re
 
-VERSION = "6.9.0"
+VERSION = "6.10.0"
 
 DEFAULT_LIBRARY_OUTPUT = "music_library.txt"
 DEFAULT_FLAC_OUTPUT = "flac_errors.txt"
@@ -66,20 +67,55 @@ RE_CLEAN_PATTERNS = [
 CONFIG_FILE = os.path.expanduser("~/.config/lattice/config.json")
 
 
+_CONFIG_WARNED = False
+
+
+def config_parse_error() -> str | None:
+    """The parse error for an existing CONFIG_FILE, or None when it parses
+    (or does not exist). The fail-closed seam: a hand-edited config whose
+    stray comma would silently erase rating_protected_roots must be
+    detectable before a write pass trusts the empty default."""
+    if not os.path.exists(CONFIG_FILE):
+        return None
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as f:
+            json.load(f)
+    except Exception as e:
+        return str(e)
+    return None
+
+
 def load_config() -> dict:
+    global _CONFIG_WARNED
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
-            pass
+        except Exception as e:
+            # The config is designed for hand-editing; a parse failure must
+            # never look like "no preferences saved" without a word about it
+            # (a silent {} quietly drops rating_protected_roots and layout).
+            if not _CONFIG_WARNED:
+                print(
+                    f"warning: cannot parse {CONFIG_FILE}: {e}; running on "
+                    "defaults (fix the file: every mode refuses to trust it "
+                    "where protection matters)",
+                    file=sys.stderr,
+                )
+                _CONFIG_WARNED = True
+            return {}
     return {}
 
 
 def save_config(config: dict) -> None:
+    # Atomic commit: a crash mid-write must never leave a truncated
+    # config.json behind (the temp file lives beside the target so the
+    # replace stays on one filesystem).
     os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+    tmp = CONFIG_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(config, f, indent=4)
+    os.replace(tmp, CONFIG_FILE)
 
 
 def get_library_root() -> str | None:

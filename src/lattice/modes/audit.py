@@ -28,6 +28,7 @@ from lattice.tags import (
     ReplayGainStatus,
     TagBundle,
     read_replaygain,
+    read_tags_and_replaygain,
     read_replaygain_values_with_convention,
 )
 from lattice.utils import (
@@ -44,6 +45,7 @@ from lattice.utils import (
     read_tags_concurrent,
     relpath_under,
     resolve_output,
+    collect_audio_dirs,
 )
 
 # =====================================
@@ -392,6 +394,16 @@ def _section_track_dupes(
     return len(hits)
 
 
+def _scope_note(matched: int | None, total: int) -> str:
+    """The scoped-count suffix matching run_stats' wording, present only when
+    a --where rule actually scoped the run (issue #50: the audits used to
+    print whole-library totals under --where, making scoped reports read as
+    unscoped)."""
+    if matched is None:
+        return ""
+    return f" (--where scoped: {matched} of {total} files)"
+
+
 def run_duplicates(
     root: str | list[str],
     output: str,
@@ -416,6 +428,8 @@ def run_duplicates(
     total = count_audio_files(roots)
     pbar = _make_pbar(total, "Reading tags", quiet)
 
+    scoped_matched: int | None = None if where is None else 0
+
     dirs: list[_DirInfo] = []
     for _src_root, dirpath, _subdirs, files in iter_audio_dirs(roots):
         audio_files = sorted(f for f in files if is_audio(f))
@@ -428,6 +442,8 @@ def run_duplicates(
         tags = read_tags_concurrent(paths, pbar=pbar)
         if where is not None and not any(where(t) for t in tags.values()):
             continue  # album-granular: a where matching any track selects it
+        if scoped_matched is not None:
+            scoped_matched += len(tags)
         dirs.append(_aggregate_dir(dirpath, audio_files, tags))
 
     pbar.close()
@@ -471,7 +487,10 @@ def run_duplicates(
     with open_report(out_path) as f:
         f.write("DUPLICATE REPORT\n")
         f.write(f"Root: {', '.join(roots)}\n")
-        f.write(f"Directories: {len(dirs)}    Audio files: {total}\n")
+        f.write(
+            f"Directories: {len(dirs)}    Audio files: {total}"
+            f"{_scope_note(scoped_matched, total)}\n"
+        )
         f.write("=" * 70 + "\n\n")
 
         exact_count, exact_keys = _section_exact(dirs, roots, f)
@@ -929,20 +948,27 @@ def run_health_score(
     if not quiet and not json_mode:
         print(f"Scoring library health under: {', '.join(roots)}")
 
-    total = count_audio_files(roots)
-    pbar = _make_pbar(total * 2, "Scoring albums", quiet)
+    # One walk (collect_audio_dirs) and one MutagenFile open per file
+    # (read_tags_and_replaygain): the two-walk, two-open shape used to double
+    # the disk work on every --healthScore run (issue #47).
+    collected = collect_audio_dirs(roots)
+    total = sum(len(files) for _r, _d, files in collected)
+    pbar = _make_pbar(total, "Scoring albums", quiet)
+    scoped_matched: int | None = None if where is None else 0
 
     # (src_root, dirpath, score, notes, n_files)
     albums: list[tuple[str, str, int, list[str], int]] = []
-    for src_root, dirpath, _subdirs, files in iter_audio_dirs(roots):
-        audio_files = sorted(f for f in files if is_audio(f))
+    for src_root, dirpath, audio_files in collected:
         if not audio_files:
             continue
         paths = [os.path.join(dirpath, f) for f in audio_files]
-        bundles = read_tags_concurrent(paths, pbar=pbar)
-        rg = map_concurrent(read_replaygain, paths, pbar=pbar)
+        pairs = map_concurrent(read_tags_and_replaygain, paths, pbar=pbar)
+        bundles = {p: b for p, (b, _s, _g) in pairs.items()}
+        rg = {p: s for p, (_b, s, _g) in pairs.items()}
         if where is not None and not any(where(t) for t in bundles.values()):
             continue  # album-granular: a where matching any track selects it
+        if scoped_matched is not None:
+            scoped_matched += len(paths)
 
         cover = _find_cover_file(dirpath)
         cover_res = None
@@ -1003,7 +1029,10 @@ def run_health_score(
     with open_report(out_path) as f:
         f.write("LIBRARY HEALTH REPORT\n")
         f.write(f"Root: {', '.join(roots)}\n")
-        f.write(f"Albums: {len(albums)}    Audio files: {total}\n")
+        f.write(
+            f"Albums: {len(albums)}    Audio files: {total}"
+            f"{_scope_note(scoped_matched, total)}\n"
+        )
         f.write(
             f"Grades: A {grades['A']}  B {grades['B']}  C {grades['C']}  "
             f"D {grades['D']}    Mean: {mean}\n"
@@ -1084,6 +1113,7 @@ def run_tag_audit(
 
     total = count_audio_files(roots)
     pbar = _make_pbar(total, "Auditing tags", quiet)
+    scoped_matched: int | None = None if where is None else 0
 
     paths = [
         os.path.join(dirpath, f)
@@ -1098,6 +1128,8 @@ def run_tag_audit(
         t = tags[filepath]
         if where is not None and not where(t):
             continue
+        if scoped_matched is not None:
+            scoped_matched += 1
         ext = os.path.splitext(filepath)[1].lower()
 
         missing_fields = _tag_findings(t)
@@ -1154,7 +1186,10 @@ def run_tag_audit(
     with open_report(out_path) as out_file:
         out_file.write("TAG AUDIT REPORT\n")
         out_file.write(f"Root: {', '.join(roots)}\n")
-        out_file.write(f"Scanned: {total}  Incomplete: {len(issues)}\n")
+        out_file.write(
+            f"Scanned: {total}{_scope_note(scoped_matched, total)}"
+            f"  Incomplete: {len(issues)}\n"
+        )
         if field_counts:
             breakdown = "  ".join(
                 f"{field}: {count}" for field, count in field_counts.most_common()
@@ -1212,6 +1247,7 @@ def run_bitrate_audit(
 
     total = count_audio_files(roots)
     pbar = _make_pbar(total, "Auditing bitrates", quiet)
+    scoped_matched: int | None = None if where is None else 0
 
     paths = [
         os.path.join(dirpath, f)
@@ -1226,6 +1262,8 @@ def run_bitrate_audit(
         t = tags[filepath]
         if where is not None and not where(t):
             continue
+        if scoped_matched is not None:
+            scoped_matched += 1
         if (
             t.bitrate_kbps is not None
             and t.bitrate_kbps > 0
@@ -1277,7 +1315,10 @@ def run_bitrate_audit(
         out_file.write("BITRATE AUDIT REPORT\n")
         out_file.write(f"Root: {', '.join(roots)}\n")
         out_file.write(f"Floor: < {min_kbps} kbps\n")
-        out_file.write(f"Scanned: {total}  Below floor: {len(issues)}\n")
+        out_file.write(
+            f"Scanned: {total}{_scope_note(scoped_matched, total)}"
+            f"  Below floor: {len(issues)}\n"
+        )
         out_file.write("=" * 60 + "\n\n")
 
         for directory in sorted(by_dir.keys()):
@@ -1361,6 +1402,7 @@ def run_replaygain_audit(
     pbar = _make_pbar(total, "Auditing ReplayGain", quiet)
 
     # (dirpath, n_track_gain, n_album_gain, n_total) per album directory.
+    scoped_matched: int | None = None if where is None else 0
     albums: list[tuple[str, int, int, int]] = []
     for _src_root, dirpath, _subdirs, files in iter_audio_dirs(roots):
         audio_files = sorted(f for f in files if is_audio(f))
@@ -1378,6 +1420,8 @@ def run_replaygain_audit(
             bundles = read_tags_concurrent(paths, pbar=None)
             if not any(where(t) for t in bundles.values()):
                 continue
+        if scoped_matched is not None:
+            scoped_matched += len(paths)
         n_track = sum(1 for p in paths if statuses[p].has_track_gain)
         n_album = sum(1 for p in paths if statuses[p].has_album_gain)
         albums.append((dirpath, n_track, n_album, len(paths)))
@@ -1429,7 +1473,10 @@ def run_replaygain_audit(
     with open_report(out_path) as f:
         f.write("REPLAYGAIN AUDIT REPORT\n")
         f.write(f"Root: {', '.join(roots)}\n")
-        f.write(f"Albums: {len(albums)}    Audio files: {total}\n")
+        f.write(
+            f"Albums: {len(albums)}    Audio files: {total}"
+            f"{_scope_note(scoped_matched, total)}\n"
+        )
         f.write(
             f"OK: {n_ok}   No album gain: {n_noalbum}   "
             f"Partial: {n_partial}   Missing: {n_missing}\n"
@@ -1796,7 +1843,17 @@ def _track_number_findings(numbers: list[int], n_files: int) -> list[str]:
     counts = Counter(numbers)
     unique = sorted(counts)
     dupes = sorted(n for n, c in counts.items() if c > 1)
-    gaps = [n for n in range(1, max(unique) + 1) if n not in counts] if unique else []
+    gaps: list[int] = []
+    if unique:
+        # A malformed TRCK (e.g. 20240101) must not allocate a 20M-element
+        # range; beyond a sane bound the number is itself the finding.
+        ceiling = max(500, n_files * 10)
+        if max(unique) > ceiling:
+            findings.append(
+                f"implausible track number: {max(unique)} (trackno ceiling {ceiling})"
+            )
+        else:
+            gaps = [n for n in range(1, max(unique) + 1) if n not in counts]
     if gaps:
         findings.append(f"missing track numbers: {', '.join(map(str, gaps))}")
     if dupes:
@@ -2017,15 +2074,18 @@ def run_health(
     album_keys: dict[tuple[str, str], list[str]] = {}
     multiformat_dirs = 0
 
-    pbar = _make_pbar(count_audio_files(roots) * 2, "Health walk", quiet)
-    for src_root, dirpath, _subdirs, files in iter_audio_dirs(roots):
-        audio = sorted(f for f in files if is_audio(f))
+    collected = collect_audio_dirs(roots)
+    pbar = _make_pbar(
+        sum(len(files) for _r, _d, files in collected), "Health walk", quiet
+    )
+    for src_root, dirpath, audio in collected:
         if not audio:
             continue
         n_albums += 1
         paths = [os.path.join(dirpath, f) for f in audio]
-        bundles = read_tags_concurrent(paths, pbar=pbar)
-        rg = map_concurrent(read_replaygain, paths, pbar=pbar)
+        pairs = map_concurrent(read_tags_and_replaygain, paths, pbar=pbar)
+        bundles = {p: b for p, (b, _s, _g) in pairs.items()}
+        rg = {p: s for p, (_b, s, _g) in pairs.items()}
 
         n_track = sum(1 for p in paths if rg[p].has_track_gain)
         n_album_gain = sum(1 for p in paths if rg[p].has_album_gain)

@@ -172,7 +172,7 @@ def _flac_verdict(
 # transient cache beside the report, not an index; the filesystem stays the
 # source of truth.
 
-_PROGRESS_FORMAT = 1
+_PROGRESS_FORMAT = 2
 _FLUSH_EVERY = 25
 
 
@@ -180,6 +180,14 @@ def _progress_file(output: str) -> Path:
     """State path for a scan's report: <output>.progress.json."""
     out = Path(output).expanduser()
     return out.with_name(out.name + ".progress.json")
+
+
+def _fresh(entry: dict, path: Path) -> bool:
+    """A cached verdict is reusable only for an unchanged file: entries carry
+    (size, mtime_ns) since format 2, and an entry missing them (an older
+    cache) or a file whose stats moved is stale and gets re-decoded."""
+    st = path.stat()
+    return entry.get("size") == st.st_size and entry.get("mtime_ns") == st.st_mtime_ns
 
 
 def _load_progress(path: Path, scan_id: dict) -> dict[str, dict] | None:
@@ -305,7 +313,9 @@ def run_flac_mode(
         # longer exists, forcing exit 1 on a clean tree.
         live = {str(p) for p in flacs}
         cached = {
-            k: v for k, v in (_load_progress(pfile, scan_id) or {}).items() if k in live
+            k: v
+            for k, v in (_load_progress(pfile, scan_id) or {}).items()
+            if k in live and _fresh(v, Path(k))
         }
         # The resumed run owns the whole state file: every flush (and the
         # interrupt save) rewrites it with `state`, so the reused verdicts
@@ -355,7 +365,12 @@ def run_flac_mode(
         futures = {ex.submit(worker, p): p for p in pending}
         for fut in as_completed(futures):
             path, tool, tier, reason = fut.result()
-            state[path] = {"tool": tool, "tier": tier, "reason": reason}
+            try:
+                st = Path(path).stat()
+                stats = {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
+            except OSError:
+                stats = {}
+            state[path] = {"tool": tool, "tier": tier, "reason": reason, **stats}
             counts[tier] = counts.get(tier, 0) + 1
             if tier in (TIER_CORRUPT, TIER_SUSPECT):
                 flagged.append((path, tool, tier, reason))
@@ -529,7 +544,12 @@ def _scan_one_file(
         )
 
     try:
-        row["size_bytes"] = path.stat().st_size
+        st = path.stat()
+        row["size_bytes"] = st.st_size
+        # Resume freshness keys (format 2): a repaired or re-encoded file
+        # moves one of these and its cached verdict is dropped.
+        row["size"] = st.st_size
+        row["mtime_ns"] = st.st_mtime_ns
     except Exception as e:
         row["tier"] = TIER_CORRUPT
         row["reason"] = f"stat failed: {e!r}"
@@ -638,7 +658,9 @@ def _run_decode_scan(
         # must not ride the resume into the report.
         live = {str(p) for p in targets}
         cached = {
-            k: v for k, v in (_load_progress(pfile, scan_id) or {}).items() if k in live
+            k: v
+            for k, v in (_load_progress(pfile, scan_id) or {}).items()
+            if k in live and _fresh(v, Path(k))
         }
         # The resumed run owns the whole state file: every flush (and the
         # interrupt save) rewrites it with `state`, so the reused verdicts
@@ -806,6 +828,7 @@ def run_opus_mode(
     only_errors: bool,
     verbose: bool,
     quiet: bool,
+    resume: bool = False,
 ) -> int:
     return _run_decode_scan(
         root,
@@ -818,6 +841,7 @@ def run_opus_mode(
         only_errors=only_errors,
         verbose=verbose,
         quiet=quiet,
+        resume=resume,
     )
 
 
@@ -830,6 +854,7 @@ def run_wav_mode(
     only_errors: bool,
     verbose: bool,
     quiet: bool,
+    resume: bool = False,
 ) -> int:
     return _run_decode_scan(
         root,
@@ -842,6 +867,7 @@ def run_wav_mode(
         only_errors=only_errors,
         verbose=verbose,
         quiet=quiet,
+        resume=resume,
     )
 
 
@@ -854,6 +880,7 @@ def run_wma_mode(
     only_errors: bool,
     verbose: bool,
     quiet: bool,
+    resume: bool = False,
 ) -> int:
     return _run_decode_scan(
         root,
@@ -866,4 +893,5 @@ def run_wma_mode(
         only_errors=only_errors,
         verbose=verbose,
         quiet=quiet,
+        resume=resume,
     )

@@ -873,20 +873,31 @@ class FlacToolHonestyTests(unittest.TestCase):
             self.assertEqual(calls[0][1], str(fake_ffmpeg))
 
     def test_resume_survives_a_damaged_cached_record(self):
-        # The state file is best-effort by contract: a record truncated by the
-        # interrupt (tier key gone) must degrade to OK, not KeyError the run.
+        # The state file is best-effort by contract: a record truncated by
+        # the interrupt (tier key gone) must degrade to OK, not KeyError the
+        # run. A fresh-stats record (size/mtime match) is reused whatever
+        # else is damaged.
         with tempfile.TemporaryDirectory() as td:
             files = self._tree(td, names=("A",))
             out = Path(td) / "flac_errors.txt"
             pfile = Path(str(out) + ".progress.json")
             scan_id = {"kind": "flac", "use_flac": True, "roots": sorted([td])}
             pfile.parent.mkdir(parents=True, exist_ok=True)
+            st = files[0].stat()
             integrity_mod._save_progress(
-                pfile, scan_id, {str(files[0]): {"tool": "flac"}}
+                pfile,
+                scan_id,
+                {
+                    str(files[0]): {
+                        "tool": "flac",
+                        "size": st.st_size,
+                        "mtime_ns": st.st_mtime_ns,
+                    }
+                },
             )
 
             def verdict(path, *, use_flac, ffmpeg_path):
-                raise AssertionError("the damaged record must not be rescanned")
+                raise AssertionError("a fresh record must not be rescanned")
 
             with (
                 mock.patch.object(integrity_mod, "has_tool", return_value=True),
@@ -897,6 +908,43 @@ class FlacToolHonestyTests(unittest.TestCase):
             report = out.read_text(encoding="utf-8")
             self.assertIn("Scanned: 1", report)
             self.assertFalse(pfile.exists())
+
+    def test_resume_reverifies_a_stale_record(self):
+        # Format 2 freshness: a file repaired in place between the
+        # interrupted scan and the resume moves its (size, mtime_ns), so the
+        # old verdict is dropped and the file is re-decoded (the path-only
+        # filter used to reuse the stale CORRUPT verdict forever).
+        with tempfile.TemporaryDirectory() as td:
+            files = self._tree(td, names=("A",))
+            out = Path(td) / "flac_errors.txt"
+            pfile = Path(str(out) + ".progress.json")
+            scan_id = {"kind": "flac", "use_flac": True, "roots": sorted([td])}
+            integrity_mod._save_progress(
+                pfile,
+                scan_id,
+                {
+                    str(files[0]): {
+                        "tool": "flac",
+                        "tier": "CORRUPT",
+                        "reason": "old damage",
+                        "size": 1,
+                        "mtime_ns": 1,
+                    }
+                },
+            )
+            rescanned: list[str] = []
+
+            def verdict(path, *, use_flac, ffmpeg_path):
+                rescanned.append(path)
+                return ("flac", "OK", "decode ok")
+
+            with (
+                mock.patch.object(integrity_mod, "has_tool", return_value=True),
+                mock.patch.object(integrity_mod, "_flac_verdict", side_effect=verdict),
+            ):
+                rc = run_flac_mode([td], str(out), 1, "flac", resume=True, quiet=True)
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(rescanned), 1)
 
 
 class MissingDecoderRefusalTests(unittest.TestCase):

@@ -436,7 +436,7 @@ MODES: tuple[Mode, ...] = (
         "a severity tier (CORRUPT / SUSPECT / METADATA / OK; exits 1 on any "
         "CORRUPT file); only errors and warnings are written unless "
         "--no-only-errors asks for every file.",
-        usage="lattice --testOpus [ROOT] [--workers N]",
+        usage="lattice --testOpus [ROOT] [--workers N] [--resume]",
         example="lattice --testOpus ~/Music",
         shared=("root", "output", "quiet"),
         own=(
@@ -447,6 +447,13 @@ MODES: tuple[Mode, ...] = (
                 "--only-errors / --no-only-errors",
                 "Record only errors and warnings (the default); "
                 "--no-only-errors records every file scanned.",
+            ),
+            Opt(
+                "resume",
+                "--resume",
+                "Reuse verdicts recorded by an interrupted run "
+                "(<output>.progress.json) and scan only the remaining files; "
+                "finishing a scan clears the state.",
             ),
         ),
     ),
@@ -459,7 +466,7 @@ MODES: tuple[Mode, ...] = (
         "a severity tier (CORRUPT / SUSPECT / METADATA / OK; exits 1 on any "
         "CORRUPT file); only errors and warnings are written unless "
         "--no-only-errors asks for every file.",
-        usage="lattice --testWAV [ROOT] [--workers N]",
+        usage="lattice --testWAV [ROOT] [--workers N] [--resume]",
         example="lattice --testWAV ~/Music",
         shared=("root", "output", "quiet"),
         own=(
@@ -470,6 +477,13 @@ MODES: tuple[Mode, ...] = (
                 "--only-errors / --no-only-errors",
                 "Record only errors and warnings (the default); "
                 "--no-only-errors records every file scanned.",
+            ),
+            Opt(
+                "resume",
+                "--resume",
+                "Reuse verdicts recorded by an interrupted run "
+                "(<output>.progress.json) and scan only the remaining files; "
+                "finishing a scan clears the state.",
             ),
         ),
     ),
@@ -482,7 +496,7 @@ MODES: tuple[Mode, ...] = (
         "a severity tier (CORRUPT / SUSPECT / METADATA / OK; exits 1 on any "
         "CORRUPT file); only errors and warnings are written unless "
         "--no-only-errors asks for every file.",
-        usage="lattice --testWMA [ROOT] [--workers N]",
+        usage="lattice --testWMA [ROOT] [--workers N] [--resume]",
         example="lattice --testWMA ~/Music",
         shared=("root", "output", "quiet"),
         own=(
@@ -493,6 +507,13 @@ MODES: tuple[Mode, ...] = (
                 "--only-errors / --no-only-errors",
                 "Record only errors and warnings (the default); "
                 "--no-only-errors records every file scanned.",
+            ),
+            Opt(
+                "resume",
+                "--resume",
+                "Reuse verdicts recorded by an interrupted run "
+                "(<output>.progress.json) and scan only the remaining files; "
+                "finishing a scan clears the state.",
             ),
         ),
     ),
