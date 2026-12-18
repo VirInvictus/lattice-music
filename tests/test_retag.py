@@ -347,7 +347,7 @@ class StripJunkTests(unittest.TestCase):
         self.assertTrue(retag.strip_junk_frames(self.path)[0])
         changed, _ = retag.strip_junk_frames(self.path)
         self.assertFalse(changed)
-        self.assertIsNone(self._findings())
+        self.assertEqual(self._findings(), {})
 
     def _run_main(self, argv):
         import contextlib
@@ -371,7 +371,7 @@ class StripJunkTests(unittest.TestCase):
         self._seed()
         rc, _out, _err = self._run_main([os.path.dirname(self.path), "--strip-junk"])
         self.assertEqual(rc, 0)
-        self.assertIsNone(self._findings())
+        self.assertEqual(self._findings(), {})
 
     def _run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()

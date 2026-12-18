@@ -102,9 +102,24 @@ class ClassifyDecodeTests(unittest.TestCase):
     def test_flac_truncated_is_corrupt(self):
         self.assertEqual(_tier(1, _FLAC_TRUNCATED, _FLAC_TOTAL), TIER_CORRUPT)
 
-    def test_flac_lostsync_without_declared_count_is_suspect(self):
-        # Can't prove truncation without the declared total, so do not escalate.
-        self.assertEqual(_tier(1, _FLAC_TRAILING), TIER_SUSPECT)
+    def test_flac_lostsync_without_declared_count_is_corrupt(self):
+        # STREAMINFO unreadable: truncation cannot be ruled out, and a
+        # decoder that failed (rc != 0) is corrupt, not "audio intact"
+        # (the old SUSPECT reading exited 0 on genuinely broken files).
+        self.assertEqual(_tier(1, _FLAC_TRAILING), TIER_CORRUPT)
+
+    def test_lostsync_zero_samples_undeclared_is_corrupt(self):
+        # A headerless LOST_SYNC (STREAMINFO unreadable) with a failed decode
+        # used to read "audio intact, exit 0"; truncation cannot be ruled out
+        # without the declared total, so a failed decode is corrupt.
+        tier, _reason = classify_decode(1, "LOST_SYNC after processing 0 samples", None)
+        self.assertEqual(tier, TIER_CORRUPT)
+
+    def test_declared_trailing_data_stays_suspect(self):
+        self.assertEqual(
+            _tier(1, "LOST_SYNC after processing 44100 samples", 44100),
+            TIER_SUSPECT,
+        )
 
     def test_reason_is_returned(self):
         tier, reason = classify_decode(1, _FLAC_TRUNCATED, _FLAC_TOTAL)
@@ -209,6 +224,58 @@ class CommandBuilderTests(unittest.TestCase):
             rc, stderr = integrity_mod._ffmpeg_decode_check("ffmpeg", self.flac)
         self.assertEqual(rc, -1)
         self.assertIn("FFmpeg invocation failed", stderr)
+
+    def test_progress_save_creates_a_missing_parent(self):
+        # The report's parent may not exist until the scan finishes; the
+        # flushes and interrupt saves used to die on OSError and silently
+        # drop every completed verdict.
+        with tempfile.TemporaryDirectory() as td:
+            pfile = Path(td) / "new" / "deep" / "out.progress.json"
+            integrity_mod._save_progress(
+                pfile, {"kind": "flac", "roots": []}, {"x": {"tier": TIER_OK}}
+            )
+            self.assertTrue(pfile.exists())
+
+    def test_resume_refuses_on_an_empty_flac_tree(self):
+        # The refusal runs before the empty-tree early return (an empty tree
+        # used to exit 0 and skip the contract).
+        with tempfile.TemporaryDirectory() as td:
+            rc = integrity_mod.run_flac_mode(td, "-", 2, "flac", resume=True)
+            self.assertEqual(rc, 2)
+
+    def test_resume_refuses_on_an_empty_mp3_tree(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc = integrity_mod.run_mp3_mode(
+                td,
+                "-",
+                2,
+                None,
+                only_errors=True,
+                verbose=False,
+                quiet=True,
+                resume=True,
+            )
+            self.assertEqual(rc, 2)
+
+    def test_missing_decoder_refusal_is_never_quiet(self):
+        # A real file so the refusal (not the empty-tree return) fires; the
+        # tool lookups are patched because a refusal is printed even when
+        # the caller asked for --quiet.
+        work = Path(tempfile.mkdtemp())
+        flac = work / "01.flac"
+        shutil.copy(FLAC_SRC, flac)
+        try:
+            buf = io.StringIO()
+            with (
+                contextlib.redirect_stderr(buf),
+                mock.patch.object(integrity_mod, "has_tool", return_value=False),
+                mock.patch.object(integrity_mod, "_find_ffmpeg", return_value=None),
+            ):
+                rc = integrity_mod.run_flac_mode(str(work), "-", 2, "flac")
+            self.assertEqual(rc, 2)
+            self.assertIn("Neither 'flac' nor 'ffmpeg'", buf.getvalue())
+        finally:
+            shutil.rmtree(work)
 
 
 class Mp3HeaderInfoTests(unittest.TestCase):

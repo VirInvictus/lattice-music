@@ -76,10 +76,24 @@ def classify_decode(
     m = _RE_FLAC_LOSTSYNC.search(text)
     if m:
         decoded = int(m.group(1))
-        if declared_samples and decoded < declared_samples:
+        if declared_samples is not None:
+            if decoded < declared_samples:
+                return (
+                    TIER_CORRUPT,
+                    f"truncated: decoded {decoded} of {declared_samples} samples",
+                )
             return (
-                TIER_CORRUPT,
-                f"truncated: decoded {decoded} of {declared_samples} samples",
+                TIER_SUSPECT,
+                f"trailing data after {decoded} samples (audio intact, not byte-clean)",
+            )
+        # STREAMINFO unreadable: truncation cannot be ruled out. A decoder
+        # that failed to decode through is corrupt; calling that "audio
+        # intact" let genuinely broken files leave the scan at exit 0.
+        if rc != 0:
+            return TIER_CORRUPT, (
+                lines[0]
+                if lines
+                else f"decoder exit code {rc} (sync loss, no declared sample count)"
             )
         return (
             TIER_SUSPECT,
@@ -192,6 +206,11 @@ def _save_progress(path: Path, scan_id: dict, results: dict[str, dict]) -> None:
     Best-effort: persistence must never fail the scan itself."""
     tmp = path.with_name(path.name + ".tmp")
     try:
+        # The report's parent directory may not exist yet (it is created
+        # beside the report only when the scan finishes); creating it here
+        # keeps periodic flushes and interrupt saves from silently dropping
+        # the whole session's verdicts.
+        path.parent.mkdir(parents=True, exist_ok=True)
         with tmp.open("w", encoding="utf-8") as fh:
             json.dump(
                 {"format": _PROGRESS_FORMAT, "scan": scan_id, "results": results}, fh
@@ -226,6 +245,18 @@ def run_flac_mode(
     flacs = _find_files_by_ext_path(roots, ".flac")
     total = len(flacs)
 
+    # The resume contract runs before any early return: an empty tree must
+    # not swallow the refusal (a stdout run keeps no state, so --resume
+    # without a report file is a usage error even with nothing to scan).
+    out_path = resolve_output(output)
+    if resume and out_path == STDOUT_REPORT:
+        print(
+            "error: --resume state lives beside the report file; "
+            "pass --output PATH to resume a scan",
+            file=sys.stderr,
+        )
+        return 2
+
     if total == 0:
         if not quiet:
             print(f"No FLAC files found under: {', '.join(roots)}")
@@ -236,8 +267,9 @@ def run_flac_mode(
     have_flac = has_tool("flac")
     have_ffmpeg = ffmpeg_path is not None
     if not (have_flac or have_ffmpeg):
-        if not quiet:
-            print("ERROR: Neither 'flac' nor 'ffmpeg' found in PATH.", file=sys.stderr)
+        # A refusal is never quiet-suppressed: --quiet governs progress and
+        # summary output, not the one clean line explaining exit 2.
+        print("ERROR: Neither 'flac' nor 'ffmpeg' found in PATH.", file=sys.stderr)
         return 2
 
     # libFLAC is preferred and authoritative; ffmpeg is the fallback.
@@ -261,17 +293,8 @@ def run_flac_mode(
 
     # Persistence is always write-through; --resume only controls whether a
     # previous run's verdicts are reused. A verdict is reused only when the
-    # verification tool is the same one. A stdout report has no file to hang
-    # the state beside, so a stdout run keeps none and a --resume without a
-    # report file is a usage error, not a silent no-op cache.
-    out_path = resolve_output(output)
-    if resume and out_path == STDOUT_REPORT:
-        print(
-            "error: --resume state lives beside the report file; "
-            "pass --output PATH to resume a scan",
-            file=sys.stderr,
-        )
-        return 2
+    # verification tool is the same one, and the refusal above already sent
+    # a stdout --resume away before any scan work happened.
     pfile = None if out_path == STDOUT_REPORT else _progress_file(out_path)
     scan_id = {"kind": "flac", "use_flac": use_flac, "roots": sorted(roots)}
     state: dict[str, dict] = {}
@@ -342,12 +365,15 @@ def run_flac_mode(
     except KeyboardInterrupt:
         if not quiet:
             print("\nInterrupted by user. Cancelling FLAC checks...")
+        # Flush before waiting on the workers: the in-flight decode can be
+        # long, and a second Ctrl-C during a waiting shutdown() used to
+        # abort past the save and lose the session's completed verdicts.
+        if pfile is not None:
+            _save_progress(pfile, scan_id, state)
         if ex is not None:
             for f in futures:
                 f.cancel()
-            ex.shutdown(cancel_futures=True)
-        if pfile is not None:
-            _save_progress(pfile, scan_id, state)
+            ex.shutdown(wait=False, cancel_futures=True)
         return 130
     finally:
         if ex is not None:
@@ -556,17 +582,30 @@ def _run_decode_scan(
     roots = as_roots(root)
     ffmpeg_path = _find_ffmpeg(ffmpeg)
 
+    # The resume contract runs before any early return: an empty tree must
+    # not swallow the refusal (a stdout run keeps no state, so --resume
+    # without a report file is a usage error even with nothing to scan).
+    out_path = resolve_output(output)
+    if resume and out_path == STDOUT_REPORT:
+        print(
+            "error: --resume state lives beside the report file; "
+            "pass --output PATH to resume a scan",
+            file=sys.stderr,
+        )
+        return 2
+
     if not ffmpeg_path:
         # No decoder means zero decodes can run. Proceeding once graded
         # every file OK ("decode check skipped") with exit 0, so a typo'd
         # --ffmpeg path produced an all-clean report that verified nothing;
-        # refuse instead.
-        if not quiet:
-            print(
-                f"ERROR: FFmpeg not found. Required for {ext.strip('.')} decode "
-                "testing. Install it or pass --ffmpeg /path/to/ffmpeg",
-                file=sys.stderr,
-            )
+        # refuse instead. A refusal is never quiet-suppressed: --quiet
+        # governs progress and summary output, not the one clean line
+        # explaining exit 2.
+        print(
+            f"ERROR: FFmpeg not found. Required for {ext.strip('.')} decode "
+            "testing. Install it or pass --ffmpeg /path/to/ffmpeg",
+            file=sys.stderr,
+        )
         return 2
 
     targets = _find_files_by_ext_path(roots, ext)
@@ -588,18 +627,8 @@ def _run_decode_scan(
 
     # Same contract as the FLAC mode: write-through always, --resume only
     # decides whether previous verdicts are reused, and the state is deleted
-    # when a scan completes.
-    # Same stdout rule as the FLAC mode: a stdout report anchors no state
-    # file, so a stdout run keeps none and --resume without --output is a
-    # usage error.
-    out_path = resolve_output(output)
-    if resume and out_path == STDOUT_REPORT:
-        print(
-            "error: --resume state lives beside the report file; "
-            "pass --output PATH to resume a scan",
-            file=sys.stderr,
-        )
-        return 2
+    # when a scan completes. The stdout rule is enforced up top, before any
+    # early return.
     pfile = None if out_path == STDOUT_REPORT else _progress_file(out_path)
     scan_id = {"kind": ext, "ffmpeg": ffmpeg_path, "roots": sorted(roots)}
     state: dict[str, dict] = {}
@@ -661,12 +690,15 @@ def _run_decode_scan(
     except KeyboardInterrupt:
         if not quiet:
             print(f"\nInterrupted by user. Cancelling {label} scan…", file=sys.stderr)
+        # Same rule as the FLAC mode: flush before waiting on the workers,
+        # then cancel without blocking (the finally below still joins the
+        # in-flight decodes, but the verdicts are already on disk).
+        if pfile is not None:
+            _save_progress(pfile, scan_id, state)
         if ex is not None:
             for f in futures:
                 f.cancel()
-            ex.shutdown(cancel_futures=True)
-        if pfile is not None:
-            _save_progress(pfile, scan_id, state)
+            ex.shutdown(wait=False, cancel_futures=True)
         return 130
     finally:
         if ex is not None:

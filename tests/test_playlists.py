@@ -238,6 +238,39 @@ class RunCheckPlaylistsTests(unittest.TestCase):
             self.assertIn("No .m3u", out.read_text(encoding="utf-8"))
 
 
+class ValidateStructureTests(unittest.TestCase):
+    """The v6.8.10 structural pass: the dummy-value evaluation short-circuits
+    and/or, so an invalid field behind a false left branch used to validate
+    clean and fail per track during the walk."""
+
+    def test_invalid_field_behind_and_is_refused(self):
+        # duration > 0 is False on the dummy values, so the old evaluation
+        # never reached bogus_field and returned None.
+        err = validate_rule("duration > 0 and bogus_field == 1")
+        self.assertIsNotNone(err)
+        self.assertIn("bogus_field", err)
+
+    def test_compile_where_refuses_the_same_rule(self):
+        from lattice.modes.playlists import RuleError, compile_where
+
+        with self.assertRaises(RuleError):
+            compile_where("duration > 0 and bogus_field == 1")
+
+    def test_division_rule_still_validates(self):
+        # Runtime short-circuiting must survive: real tracks never carry a
+        # zero duration, and per-track evaluation still avoids the ZeroDiv.
+        self.assertIsNone(validate_rule("duration > 0 and bitrate / duration > 1"))
+
+    def test_escaped_quote_keeps_and_literal(self):
+        from lattice.modes.playlists import _pythonize_rule
+
+        rule = "artist == 'O\\'Brien AND Co'"
+        # The escaped quote stays inside the segment, so the AND inside the
+        # literal is not rewritten to `and`.
+        self.assertIn("AND", _pythonize_rule(rule))
+        self.assertIsNone(validate_rule(rule))
+
+
 class BoolOpShortCircuitTests(unittest.TestCase):
     """Guarded rules must short-circuit: _eval_node used to evaluate every
     BoolOp operand eagerly, so `duration > 0 and bitrate / duration > 1`

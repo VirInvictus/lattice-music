@@ -1,5 +1,13 @@
 # lattice-music Patch Notes
 
+## v6.8.10 (2026-12-18): Correct integrity, audit, and parser edge behavior
+
+- Integrity: a failed FLAC decode with an unreadable header is CORRUPT, not "audio intact" (exit 1); --resume state flushes into a not-yet-existing report directory; an interrupt saves verdicts before waiting on workers, so a second Ctrl-C cannot lose the session; --resume without --output refuses even on an empty tree; and missing-decoder refusals print their one clean line under --quiet.
+- Audits: --health applies the same small-cover deduction as --healthScore (the two faces score one album identically); --auditAudioDupes pairs a retagged twin with its exact-duplicate representative and stream-matches headerless MP3s; --verifyReplayGain checks R128 album gains against the -23 baseline and exempts clip-protected album gains; --auditJunkFrames counts clean ID3v2 MP3s, sizes its progress bar to MP3s, and flags empty-text frames; --duplicates prints its report-path line cleanly.
+- Parsers and helpers: a rule's unevaluated branch is validated statically (invalid fields refuse up front with exit 2), escaped quotes keep a literal AND inside strings, a play-count-only WMP POPM(rating=0) no longer blocks rating fallback, negative ratings refuse, tag_dedupe keeps original order and only folds boundary-clean extensions, and snapshot TSVs round-trip carriage returns and skip malformed rows.
+
+Tracks #34, #42, and #43.
+
 ## v6.8.9 (2026-12-18): Fix TUI dispatch crashes and CLI startup gaps
 
 - The TUI's ingest entry passes `snapshot=` (it passed the CLI flag name `baseline=`, which `run_ingest` does not take, so every interactive ingest died with a TypeError), and the MP3/Opus/WAV/WMA scan entries prompt for an optional ffmpeg path (blank = PATH) instead of a y/N tool choice whose True reached `Path()` and crashed on every "y".

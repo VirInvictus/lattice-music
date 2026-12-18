@@ -528,6 +528,13 @@ class TagFoldTests(unittest.TestCase):
             "The Game feat. DeJ Loaf & Sha Sha",
         )
         self.assertEqual(norm.tag_dedupe("A / B"), "A / B")
+        # v6.8.10: boundary-clean dedupe. A mid-word hit is two artists
+        # ("art" inside "Mozart" used to collapse the pair), and the
+        # survivors keep their original order (a length sort used to flip
+        # "Nas / Jay-Z" to "Jay-Z / Nas").
+        self.assertEqual(norm.tag_dedupe("Art / Mozart"), "Art / Mozart")
+        self.assertEqual(norm.tag_dedupe("Nas / Jay-Z"), "Nas / Jay-Z")
+        self.assertEqual(norm.tag_dedupe("Yes / Yesterday"), "Yes / Yesterday")
         self.assertEqual(norm.tag_dedupe("The Game ; The Game"), "The Game")
 
 

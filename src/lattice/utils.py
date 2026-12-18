@@ -93,9 +93,13 @@ def clean_song_name(filename: str) -> str:
 
 
 def normalize_rating(val) -> float | None:
-    """Normalizes various rating scales (0-100, 0-255, 0-5) to a float 0-5."""
+    """Normalizes various rating scales (0-100, 0-255, 0-5) to a float 0-5.
+    Negative values (and NaN, which fails every comparison) are not ratings:
+    they refuse here instead of riding an elif tier."""
     try:
         val = float(val)
+        if not val >= 0:
+            return None
         if val <= 5:
             return val
         elif val <= 10:

@@ -4,6 +4,7 @@ pinned end to end against temp trees with the tag layer mocked where a
 retag has to be simulated between two snapshots."""
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +36,51 @@ class SnapshotRoundTripTests(unittest.TestCase):
             row = rows[str(track)]
             self.assertEqual(row["size"], 6)
             self.assertEqual(row["rg"], (0, 0))
+
+    def test_carriage_return_tag_round_trips(self):
+        # A bare \r is a splitlines() break: unescaped it split a row in
+        # two and silently dropped the track from --diff.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "Music"
+            album = root / "Art" / "Album"
+            album.mkdir(parents=True)
+            from mutagen.flac import FLAC
+
+            track = album / "01.flac"
+            shutil.copy(
+                Path(__file__).parent
+                / "fixtures"
+                / "library"
+                / "Aphex Twin"
+                / "Selected Ambient Works"
+                / "01 - Xtal.flac",
+                track,
+            )
+            audio = FLAC(str(track))
+            audio["genre"] = "Rock\rIndie"
+            audio.save()
+            out = Path(td) / "snap.tsv"
+            library_mod.write_snapshot([str(root)], str(out), quiet=True)
+            rows = _load_snapshot(str(out))
+            self.assertIn("Rock\rIndie", [r["genre"] for r in rows.values()])
+
+    def test_malformed_numeric_cell_skips_the_row(self):
+        # A hand-edited size cell used to raise an uncaught ValueError out
+        # of --diff; the wrong-column rows were already skipped.
+        with tempfile.TemporaryDirectory() as td:
+            snap = Path(td) / "snap.tsv"
+            header = "# lattice snapshot v1\n" + "\t".join(
+                library_mod._SNAPSHOT_COLUMNS
+            )
+            snap.write_text(
+                header
+                + "\n"
+                + "t.flac\tnot-a-number\t123\t\t\t\t\t00\n"
+                + "ok.flac\t10\t123\t\t\t\t\t00\n",
+                encoding="utf-8",
+            )
+            rows = _load_snapshot(str(snap))
+            self.assertEqual(set(rows), {"ok.flac"})
 
     def test_non_snapshot_file_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:

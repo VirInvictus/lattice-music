@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import shutil
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -107,6 +108,56 @@ class HealthDigestTests(_Tree):
         self.assertEqual(doc["payload"]["tag_incomplete"], 0)
         self.assertEqual(doc["payload"]["replaygain"]["missing"], 1)
         self.assertEqual(doc["payload"]["albums_without_art"], 1)
+
+    def test_health_and_health_score_agree_on_a_small_cover(self):
+        # run_health passed cover_res=None into _album_health, so a
+        # small-cover deduction only --healthScore applied; the two faces
+        # disagreed on the same album (#42).
+        import shutil as _shutil
+
+        with tempfile.TemporaryDirectory() as td:
+            album = Path(td) / "Art" / "Album"
+            album.mkdir(parents=True)
+            _shutil.copy(FLAC_SRC, album / "01.flac")
+            app1 = b""
+            small = (
+                b"\xff\xd8"
+                + app1
+                + b"\xff\xc0"
+                + struct.pack(">H", 17)
+                + b"\x08"
+                + struct.pack(">H", 200)
+                + struct.pack(">H", 200)
+                + b"\x00" * 8
+            )
+            (album / "cover.jpg").write_bytes(small)
+            health_out = Path(td) / "health.json"
+            from lattice.modes.audit import run_health, run_health_score
+
+            rc = run_health(
+                str(Path(td)),
+                str(health_out),
+                min_kbps=192,
+                min_res=500,
+                quiet=True,
+                json_mode=True,
+            )
+            self.assertEqual(rc, 0)
+            health_doc = json.loads(health_out.read_text(encoding="utf-8"))
+            score_out = Path(td) / "score.json"
+            rc = run_health_score(
+                str(Path(td)),
+                str(score_out),
+                min_kbps=192,
+                min_res=500,
+                quiet=True,
+                json_mode=True,
+            )
+            self.assertEqual(rc, 0)
+            score_doc = json.loads(score_out.read_text(encoding="utf-8"))
+            digest_score = health_doc["payload"]["worst_albums"][0]["score"]
+            score_face = score_doc["payload"]["flagged"][0]["score"]
+            self.assertEqual(digest_score, score_face)
 
     def test_digest_lenses_share_the_audit_classifiers(self):
         # The drift-proofing pin: the digest's tag lens IS the audit's

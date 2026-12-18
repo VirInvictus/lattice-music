@@ -481,7 +481,7 @@ def run_duplicates(
 
     if not quiet:
         if out_path != STDOUT_REPORT:
-            print(f"nReport written to: {out_path}")
+            print(f"\nReport written to: {out_path}")
         print(f"  Exact album duplicates:       {exact_count}")
         print(f"  Within-folder multi-format:   {mf_count}")
         print(f"  Similar-name candidates:      {sim_count}")
@@ -570,17 +570,22 @@ def _audio_regions(fh, ext: str, size: int) -> list[tuple[int, int]] | None:
         if ext == ".mp3":
             fh.seek(0)
             head = fh.read(10)
-            if len(head) < 10 or head[:3] != b"ID3":
-                return None
-            end = 10 + (head[6] << 21) + (head[7] << 14) + (head[8] << 7) + head[9]
-            if head[5] & 0x10:
-                end += 10  # a footer mirrors the header
-            if not 10 < end < size:
-                return None
+            if len(head) >= 3 and head[:3] == b"ID3":
+                end = 10 + (head[6] << 21) + (head[7] << 14) + (head[8] << 7) + head[9]
+                if head[5] & 0x10:
+                    end += 10  # a footer mirrors the header
+                if not 10 < end < size:
+                    return None
+                start = end
+            else:
+                # Raw MPEG frames (no ID3v2 header, maybe ID3v1/APE trailing
+                # tags): the stream starts at byte 0, so a headerless copy
+                # can still stream-match its tagged twin.
+                start = 0
             audio_end = size - _trailing_tags_len(fh, size)
-            if audio_end <= end:
+            if audio_end <= start:
                 return None
-            return [(end, audio_end)]
+            return [(start, audio_end)]
         if ext == ".flac":
             fh.seek(0)
             if fh.read(4) != b"fLaC":
@@ -749,15 +754,23 @@ def run_audio_dupes(root: str | list[str], output: str, *, quiet: bool = False) 
 
     by_stream: dict[str, list[_FileSig]] = defaultdict(list)
     by_sample: dict[tuple[str, str], list[_FileSig]] = defaultdict(list)
+    seen_full: set[str] = set()
     for s in readable:
         if s.full in exact_fulls:
-            continue
+            # Byte-identical files already report as one EXACT group; keep a
+            # single representative here so a retagged twin of the same
+            # audio can still pair in the stream/sample sections. Dropping
+            # every exact member used to leave a lone retagged copy in its
+            # group (len == 1) and hid the relationship entirely.
+            if s.full in seen_full:
+                continue
+            seen_full.add(s.full)
         if s.stream:
             by_stream[s.stream].append(s)
         else:
             by_sample[(s.head, s.tail)].append(s)
-    streams = [g for g in by_stream.values() if len(g) > 1]
-    samples = [g for g in by_sample.values() if len(g) > 1]
+    streams = [g for g in by_stream.values() if len({s.full for s in g}) > 1]
+    samples = [g for g in by_sample.values() if len({s.full for s in g}) > 1]
 
     out_path = resolve_output(output)
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
@@ -1613,7 +1626,11 @@ def run_verify_replaygain(
         # whatever --target-lufs says).
         album_db = album_conv = None
         album_tagged = False
-        for _t, a, conv in stored.values():
+        # Walk `paths` in order, not stored.values(): the dict's iteration
+        # order depends on which worker finished first, so the album gain
+        # picked (and the conv family it implies) could vary between runs.
+        for path in paths:
+            _t, a, conv = stored.get(path, (None, None, None))
             if a is not None:
                 album_db, album_conv, album_tagged = a, conv, True
                 break
@@ -1654,20 +1671,28 @@ def run_verify_replaygain(
                 )
 
         if album_row is not None:
-            verdict = _verify_bucket(
-                album_db,
-                album_row["loudness"],
-                _R128_BASE if album_conv == "r128" else target_lufs,
-                tolerance,
-            )
-            if verdict == "OFF":
-                album_off.append(
-                    _off_detail(
-                        "(album gain)", album_db, album_row["loudness"], target_lufs
-                    )
+            album_ref = _R128_BASE if album_conv == "r128" else target_lufs
+            if album_row["clip"]:
+                album_clip.append(
+                    "(album gain): stored album gain "
+                    f"{_fmt_db(album_db)} (clip protection applied at write "
+                    "time; exempt from the target comparison)"
                 )
-            elif verdict == "UNGAUGED" and album_tagged is False:
-                album_ungauged.append("(no album gain tag)")
+            else:
+                verdict = _verify_bucket(
+                    album_db,
+                    album_row["loudness"],
+                    album_ref,
+                    tolerance,
+                )
+                if verdict == "OFF":
+                    album_off.append(
+                        _off_detail(
+                            "(album gain)", album_db, album_row["loudness"], album_ref
+                        )
+                    )
+                elif verdict == "UNGAUGED" and album_tagged is False:
+                    album_ungauged.append("(no album gain tag)")
 
         if album_off:
             off_rows.extend((dirpath, d) for d in album_off)
@@ -2007,7 +2032,15 @@ def run_health(
         rg_counts[_rg_bucket(n_track, n_album_gain, len(paths))] += 1
 
         cover = _find_cover_file(dirpath)
-        if not cover and not _has_embedded_art(dirpath):
+        cover_res = None
+        if cover:
+            try:
+                with open(cover, "rb") as fh:
+                    cover_res = _get_image_size(fh.read())
+            except OSError:
+                cover_res = None
+        embedded = _has_embedded_art(dirpath) if not cover else False
+        if cover is None and not embedded:
             no_art_albums += 1
 
         exts = set()
@@ -2041,8 +2074,8 @@ def run_health(
             bundles,
             rg,
             cover is not None,
-            None,
-            bool(cover) or _has_embedded_art(dirpath),
+            cover_res,
+            embedded,
             min_kbps,
             min_res,
         )
@@ -2223,14 +2256,16 @@ _NONSTANDARD_ID3_FRAMES = {
 
 
 def audit_id3_junk(path: str) -> dict[str, list[str]] | None:
-    """One MP3's junk-frame findings, or None when the file has no readable
-    ID3v2 tag. Classes: obsolete frames (ID3v2.3 leftovers a rewrite
-    normalizes away), empty text frames, duplicate unique frames, and
-    nonstandard iTunes-era frames (reported so their presence is a choice).
-    Read-only, loading the tag raw (translate=False): mutagen's default
-    load silently upgrades v2.3 frames to v2.4, which would hide exactly
-    the junk this reports. v2.2's three-letter frame names survive a raw
-    load and are classified obsolete on sight."""
+    """One MP3's junk-frame findings: None when the file has no readable
+    ID3v2 tag, an empty dict when the tag is clean (the audit counts "clean
+    ID3v2" and "no ID3v2" differently), or the class lists. Classes:
+    obsolete frames (ID3v2.3 leftovers a rewrite normalizes away), empty
+    text frames, duplicate unique frames, and nonstandard iTunes-era frames
+    (reported so their presence is a choice). Read-only, loading the tag raw
+    (translate=False): mutagen's default load silently upgrades v2.3 frames
+    to v2.4, which would hide exactly the junk this reports. v2.2's
+    three-letter frame names survive a raw load and are classified obsolete
+    on sight."""
     if not HAVE_MUTAGEN_MP3:
         return None
     try:
@@ -2266,11 +2301,12 @@ def audit_id3_junk(path: str) -> dict[str, list[str]] | None:
             text = getattr(frame, "text", None)
             if text is not None:
                 values = text if isinstance(text, list) else [text]
-                if values and all(
-                    not str(v).strip() or "\x00" in str(v) for v in values
-                ):
+                # No `values and` guard: a frame whose .text is [] is exactly
+                # the empty-text junk this class reports, and all([]) is
+                # True (the old guard silently skipped it).
+                if all(not str(v).strip() or "\x00" in str(v) for v in values):
                     findings["garbage"].append(key)
-    return findings if any(findings.values()) else None
+    return findings if any(findings.values()) else {}
 
 
 def run_junk_frame_audit(
@@ -2293,8 +2329,16 @@ def run_junk_frame_audit(
     if not quiet:
         print(f"Auditing junk ID3 frames under: {', '.join(roots)}")
 
-    total = count_audio_files(roots)
-    pbar = _make_pbar(total, "Auditing junk frames", quiet)
+    # The progress bar covers MP3s (what this mode audits), not every audio
+    # file under the root; the old all-audio total left the bar part-finished
+    # on any mixed-format library.
+    mp3_total = sum(
+        1
+        for _r, _d, _s, files in iter_audio_dirs(roots)
+        for f in files
+        if os.path.splitext(f)[1].lower() == ".mp3"
+    )
+    pbar = _make_pbar(mp3_total, "Auditing junk frames", quiet)
 
     buckets: dict[str, list[tuple[str, str]]] = {
         "obsolete": [],
@@ -2313,14 +2357,16 @@ def run_junk_frame_audit(
             findings = audit_id3_junk(path)
             pbar.update(1)
             if findings is None:
-                continue
+                continue  # no readable ID3v2 tag at all
+            # An empty dict is a clean ID3v2 tag: it counts toward n_files
+            # with nothing to bucket (the old skip made the header claim
+            # every scanned MP3 was dirty).
             n_files += 1
-            file_findings = [
-                (kind, detail) for kind in findings for detail in findings[kind]
-            ]
-            if file_findings:
-                dirty_files += 1
-                for kind, detail in file_findings:
+            if not findings:
+                continue
+            dirty_files += 1
+            for kind, details in findings.items():
+                for detail in details:
                     buckets[kind].append((path, detail))
 
     pbar.close()

@@ -35,6 +35,15 @@ from lattice.modes.audit import (
 )
 from lattice.tags import ReplayGainStatus, TagBundle
 
+FLAC_SRC = (
+    Path(__file__).parent
+    / "fixtures"
+    / "library"
+    / "Aphex Twin"
+    / "Selected Ambient Works"
+    / "01 - Xtal.flac"
+)
+
 
 class NormKeyTests(unittest.TestCase):
     def test_empty_inputs(self):
@@ -352,7 +361,12 @@ class TrailingTagsTests(unittest.TestCase):
 
 class AudioRegionsTests(unittest.TestCase):
     def test_mp3_without_id3v2(self):
-        self.assertIsNone(_audio_regions(BytesIO(AUDIO), ".mp3", len(AUDIO)))
+        # Raw MPEG frames: the stream region starts at byte 0 (v6.8.10; it
+        # used to return None, so a headerless copy could never stream-match
+        # its tagged twin).
+        self.assertEqual(
+            _audio_regions(BytesIO(AUDIO), ".mp3", len(AUDIO)), [(0, len(AUDIO))]
+        )
 
     def test_mp3_with_tag_and_id3v1(self):
         tag = b"TIT2\x00\x00\x00\x04\x00\x00Song"
@@ -927,7 +941,64 @@ class AuditId3JunkTests(unittest.TestCase):
     def test_clean_fixture_has_no_findings(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._mp3(td, [])
-            self.assertIsNone(audit_id3_junk(str(p)))
+            # Clean ID3v2 is an empty dict, not None: the audit distinguishes
+            # "clean header" (counts toward n_files) from "no header" (None).
+            self.assertEqual(audit_id3_junk(str(p)), {})
+
+
+class AudioDupeGroupingTests(unittest.TestCase):
+    """The v6.8.10 grouping fixes: exact duplicates keep one representative
+    in the stream/sample pools so a retagged twin still pairs, and a
+    headerless MP3 locates its stream from byte 0 so it can match its
+    tagged twin."""
+
+    def test_exact_pair_plus_retagged_twin_reports_stream_match(self):
+        from mutagen.flac import FLAC
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "Album"
+            root.mkdir()
+            a = root / "a.flac"
+            shutil.copy(FLAC_SRC, a)
+            b = root / "b.flac"
+            shutil.copy(FLAC_SRC, b)  # byte-identical twin
+            c = root / "c.flac"
+            shutil.copy(FLAC_SRC, c)
+            f = FLAC(str(c))
+            f["genre"] = "Retagged"
+            f.save()
+            out = Path(td) / "dupes.txt"
+            rc = audit_module.run_audio_dupes([str(root)], str(out), quiet=True)
+            self.assertEqual(rc, 0)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("EXACT DUPLICATES", report)
+            self.assertIn("a.flac", report)
+            self.assertIn("b.flac", report)
+            # The retagged twin pairs with the exact pair's representative:
+            # dropping every exact member used to leave c alone (len == 1)
+            # and hide the relationship entirely.
+            self.assertIn("AUDIO-STREAM MATCHES", report)
+            self.assertIn("c.flac", report)
+
+    def test_headerless_mp3_matches_its_tagged_twin(self):
+        from mutagen.mp3 import MP3
+
+        mp3_src = AuditId3JunkTests.MP3_SRC
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "Album"
+            root.mkdir()
+            tagged = root / "tagged.mp3"
+            shutil.copy(mp3_src, tagged)
+            bare = root / "bare.mp3"
+            shutil.copy(mp3_src, bare)
+            MP3(str(bare)).delete()  # strip the ID3v2 header, audio intact
+            out = Path(td) / "dupes.txt"
+            rc = audit_module.run_audio_dupes([str(root)], str(out), quiet=True)
+            self.assertEqual(rc, 0)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("AUDIO-STREAM MATCHES", report)
+            self.assertIn("tagged.mp3", report)
+            self.assertIn("bare.mp3", report)
 
 
 class RunJunkFrameAuditTests(unittest.TestCase):
@@ -950,6 +1021,27 @@ class RunJunkFrameAuditTests(unittest.TestCase):
             self.assertIn("JUNK ID3 FRAME AUDIT", report)
             self.assertIn("OBSOLETE FRAMES (ID3v2.3 leftovers) (1)", report)
             self.assertIn("TYER", report)
+
+    def test_clean_id3v2_files_count_toward_n_files(self):
+        # 2 clean + 1 dirty: the header must say 3 scanned / 1 dirty (the
+        # old skip made clean files invisible and claimed 1 of 1 dirty).
+        from mutagen.id3 import ID3, TYER
+
+        mp3_src = AuditId3JunkTests.MP3_SRC
+        with tempfile.TemporaryDirectory() as td:
+            album = Path(td) / "Album"
+            album.mkdir()
+            for i in (1, 2, 3):
+                track = album / f"{i:02d}.mp3"
+                shutil.copy(mp3_src, track)
+            id3 = ID3(str(album / "03.mp3"))
+            id3.add(TYER(encoding=3, text="2003"))
+            id3.save(str(album / "03.mp3"), v2_version=3)
+            out = Path(td) / "junk.txt"
+            rc = run_junk_frame_audit([td], str(out), quiet=True)
+            self.assertEqual(rc, 0)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("MP3s with ID3v2: 3   With findings: 1", report)
 
 
 if __name__ == "__main__":

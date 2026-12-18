@@ -454,17 +454,25 @@ _MOVE_SIGNATURE_COLUMNS = ("size", "mtime")
 
 
 def _escape_tsv(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
+    # \r rides along: splitlines() treats a bare CR as a line break, so an
+    # unescaped one split a snapshot row in two and silently dropped the
+    # track from --diff.
+    return (
+        value.replace("\\", "\\\\")
+        .replace("\t", "\\t")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
 
 
 # Single pass, reverse of _escape_tsv's order: the old .replace() chain hit
 # an escaped backslash's second half and turned "Rock\\nRoll" into a literal
 # newline mid-string.
-_TSV_UNESCAPES = {"\\": "\\", "t": "\t", "n": "\n"}
+_TSV_UNESCAPES = {"\\": "\\", "t": "\t", "n": "\n", "r": "\r"}
 
 
 def _unescape_tsv(value: str) -> str:
-    return re.sub(r"\\([\\tn])", lambda m: _TSV_UNESCAPES[m.group(1)], value)
+    return re.sub(r"\\([\\tnr])", lambda m: _TSV_UNESCAPES[m.group(1)], value)
 
 
 def _snapshot_rows(roots: list[str], pbar, audio_dirs=None) -> dict[str, dict]:
@@ -565,19 +573,25 @@ def _load_snapshot(path: str) -> dict[str, dict] | None:
             continue
         path = _unescape_tsv(cells[0])
         rg = cells[7]
-        rows[path] = {
-            "path": path,
-            "size": int(cells[1]) if cells[1] else 0,
-            "mtime": int(cells[2]) if cells[2] else 0,
-            "track": int(cells[3]) if cells[3] else None,
-            "rating": float(cells[4]) if cells[4] else None,
-            "genre": _unescape_tsv(cells[5]) if cells[5] else None,
-            "year": int(cells[6]) if cells[6] else None,
-            "rg": (
-                int(rg[0]) if rg[:1].isdigit() else 0,
-                int(rg[1]) if rg[1:2].isdigit() else 0,
-            ),
-        }
+        try:
+            rows[path] = {
+                "path": path,
+                "size": int(cells[1]) if cells[1] else 0,
+                "mtime": int(cells[2]) if cells[2] else 0,
+                "track": int(cells[3]) if cells[3] else None,
+                "rating": float(cells[4]) if cells[4] else None,
+                "genre": _unescape_tsv(cells[5]) if cells[5] else None,
+                "year": int(cells[6]) if cells[6] else None,
+                "rg": (
+                    int(rg[0]) if rg[:1].isdigit() else 0,
+                    int(rg[1]) if rg[1:2].isdigit() else 0,
+                ),
+            }
+        except ValueError:
+            # A hand-edited or truncated snapshot skips the malformed row
+            # (the wrong-column-count rows above already do), never raising
+            # a traceback out of --diff.
+            continue
     return rows
 
 

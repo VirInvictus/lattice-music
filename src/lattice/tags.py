@@ -468,9 +468,14 @@ def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
                 if tcon:
                     genre = _first_text(tcon[0])
 
-                # Rating: POPM (prefer WMP, then any) / TXXX
+                # Rating: POPM (prefer WMP, then any) / TXXX. The WMP shell
+                # needs a rating too: a play-count-only POPM(rating=0) must
+                # not pin the rating at 0 and block the fallbacks below.
                 for popm in tags.getall("POPM"):
-                    if getattr(popm, "email", "") == "Windows Media Player 9 Series":
+                    if (
+                        getattr(popm, "email", "") == "Windows Media Player 9 Series"
+                        and popm.rating > 0
+                    ):
                         rating = _popm_stars(popm.rating)
                         break
                 if rating is None:

@@ -93,7 +93,9 @@ def _eval_node(node: ast.AST, names: dict):
 # SQL-style AND/OR are folded to Python's and/or, but only outside quoted
 # strings — a plain str.replace would corrupt a literal like 'Drum AND Bass'.
 # re.split with a capturing group keeps the quoted segments at odd indices.
-_QUOTED_SEGMENT = re.compile(r"('[^']*'|\"[^\"]*\")")
+# Backslash-escaped quotes stay inside the segment ('O\'Brien AND Co' must
+# not split at the escaped quote and expose its AND to the rewrite).
+_QUOTED_SEGMENT = re.compile(r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\")")
 _SQL_AND = re.compile(r"\bAND\b")
 _SQL_OR = re.compile(r"\bOR\b")
 
@@ -103,6 +105,43 @@ def _pythonize_rule(rule: str) -> str:
     for i in range(0, len(parts), 2):
         parts[i] = _SQL_OR.sub("or", _SQL_AND.sub("and", parts[i]))
     return "".join(parts)
+
+
+# Node types the rule grammar allows, checked statically before the dummy
+# evaluation: that evaluation short-circuits and/or, so an invalid field or
+# construct in the unevaluated branch used to validate clean and fail per
+# track during the walk instead.
+_ALLOWED_NODES = (
+    ast.Expression,
+    ast.BoolOp,
+    ast.UnaryOp,
+    ast.BinOp,
+    ast.Compare,
+    ast.Name,
+    ast.Constant,
+    ast.Load,
+    ast.And,
+    ast.Or,
+)
+
+
+def _structural_error(tree: ast.AST, names: dict) -> str | None:
+    """Static pass over every node: unknown fields and unsupported node
+    types refuse up front, whatever branch the dummy values would take."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id not in names:
+                return f"unknown field '{node.id}'"
+            continue
+        if (
+            isinstance(node, _ALLOWED_NODES)
+            or type(node) in _UNARY_OPS
+            or type(node) in _BIN_OPS
+            or type(node) in _CMP_OPS
+        ):
+            continue
+        return f"unsupported expression: {type(node).__name__}"
+    return None
 
 
 def validate_rule(rule: str) -> str | None:
@@ -122,7 +161,14 @@ def validate_rule(rule: str) -> str | None:
         "bitrate": 0,
     }
     try:
-        _eval_node(ast.parse(_pythonize_rule(rule), mode="eval"), names)
+        tree = ast.parse(_pythonize_rule(rule), mode="eval")
+    except Exception as e:
+        return str(e)
+    structural = _structural_error(tree, names)
+    if structural is not None:
+        return structural
+    try:
+        _eval_node(tree, names)
     except ZeroDivisionError:
         # Dividing by the dummy zeros is a data-dependent outcome, not a
         # structural error: `bitrate / duration > 200` is a valid rule (real

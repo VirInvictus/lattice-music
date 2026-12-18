@@ -406,6 +406,52 @@ class R128ConventionVerifyTests(unittest.TestCase):
             self.assertIn("1 file(s) carry R128 tags", report)
             self.assertIn("1 file(s) carry replaygain_* tags", report)
 
+    def test_r128_album_off_reports_against_the_r128_reference(self):
+        # The album row's OFF detail used to compute expected/delta against
+        # --target-lufs (-18) even for R128-stored album gains; the verdict
+        # said OFF at -23 while the numbers described -18.
+        tsv = (
+            "Filename\tLoudness (LUFS)\tGain (dB)\tClipping Adjustment?\n"
+            "01.flac\t-23.09\t9.09\tN\n"
+            "02.flac\t-26.50\t5.50\tN\n"
+            "Album\t-26.50\t0.09\tN\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            files = self._album(td)
+            out = Path(td) / "verify.txt"
+            stored = {
+                str(files[0]): (0.09, 0.09, "r128"),
+                str(files[1]): (3.50, 3.50, "r128"),
+            }
+            self._run(td, out, stored, tsv=tsv)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("GAIN OFF BY > 0.5 dB", report)
+            # expected at the -23 baseline: -23 - (-26.50) = +3.50 dB
+            self.assertIn("stored +0.09 dB vs expected +3.50 dB", report)
+
+    def test_clip_protected_album_gain_is_exempt_from_off(self):
+        # Track rows exempt clip-adjusted gains ("reported, never OFF");
+        # the album row skipped that check and flagged protected albums.
+        tsv = (
+            "Filename\tLoudness (LUFS)\tGain (dB)\tClipping Adjustment?\n"
+            "01.flac\t-23.09\t9.09\tN\n"
+            "02.flac\t-26.50\t5.50\tN\n"
+            "Album\t-26.50\t9.09\tY\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            files = self._album(td)
+            out = Path(td) / "verify.txt"
+            stored = {
+                str(files[0]): (0.09, 9.09, "r128"),
+                str(files[1]): (3.50, 9.09, "r128"),
+            }
+            rc = self._run(td, out, stored, tsv=tsv)
+            self.assertEqual(rc, 0)
+            report = out.read_text(encoding="utf-8")
+            self.assertIn("CLIP-ADJUSTED", report)
+            self.assertIn("(album gain)", report)
+            self.assertNotIn("GAIN OFF BY", report)
+
 
 if __name__ == "__main__":
     unittest.main()

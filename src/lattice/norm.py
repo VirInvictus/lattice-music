@@ -117,9 +117,23 @@ def tag_fold(s: str) -> str:
     return " ".join(s.translate(_TAG_FOLD).split())
 
 
+# A shorter part only folds into a longer one when the longer extends it at
+# one of these boundaries: "The Game" absorbs into "The Game feat. 50 Cent",
+# but a mid-word hit ("Art" inside "Mozart") is two artists, not one.
+_DEDUPE_BOUNDARIES = (" ", "(", "/", "&", ",", "-")
+
+
+def _extends(shorter: str, longer: str) -> bool:
+    return longer.startswith(shorter) and (
+        len(longer) == len(shorter) or longer[len(shorter)] in _DEDUPE_BOUNDARIES
+    )
+
+
 def tag_dedupe(s: str) -> str:
     """Removes 'A / A', 'A / A feat. B', or identical duplicate tag values
-    that can occur when multi-value tags are flattened or double-written."""
+    that can occur when multi-value tags are flattened or double-written.
+    Surviving parts keep their original order (a length sort used to turn
+    'Nas / Jay-Z' into 'Jay-Z / Nas')."""
     for sep in (" / ", " // ", " \\\\ ", " ; "):
         if sep in s:
             parts = [p.strip() for p in s.split(sep) if p.strip()]
@@ -138,14 +152,28 @@ def tag_dedupe(s: str) -> str:
             if len(unique) == 1:
                 return unique[0]
 
-            # 2. Substring deduplication (keep the longest)
-            unique.sort(key=len, reverse=True)
-            survivors = []
-            for p in unique:
-                if not any(p.lower() in surv.lower() for surv in survivors):
-                    survivors.append(p)
-
-            # Join the remaining unique parts back together
+            # 2. Boundary-clean feature dedupe: whichever part extends the
+            # other wins the cluster's slot; parts that merely contain one
+            # another mid-word all survive.
+            dropped = [False] * len(unique)
+            for i, p in enumerate(unique):
+                if dropped[i]:
+                    continue
+                pl = p.lower()
+                for j in range(len(unique)):
+                    if j == i or dropped[j]:
+                        continue
+                    ql = unique[j].lower()
+                    if _extends(pl, ql):
+                        # The later-or-equal j is the longer form: p folds
+                        # into it and keeps j in its own slot.
+                        dropped[i] = True
+                        break
+                    if _extends(ql, pl):
+                        dropped[j] = True
+            survivors = [p for i, p in enumerate(unique) if not dropped[i]]
+            if not survivors:
+                return unique[0]
             return sep.join(survivors)
     return s
 

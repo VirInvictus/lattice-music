@@ -23,6 +23,14 @@ class NormalizeRatingTests(unittest.TestCase):
         self.assertEqual(normalize_rating(3), 3.0)
         self.assertEqual(normalize_rating(5), 5.0)
 
+    def test_negative_and_non_numeric_refuse(self):
+        # A negative used to ride the <=5 tier and come back as a "rating";
+        # NaN fails every comparison and was already refused.
+        self.assertIsNone(normalize_rating(-1))
+        self.assertIsNone(normalize_rating(-0.1))
+        self.assertIsNone(normalize_rating("abc"))
+        self.assertIsNone(normalize_rating(None))
+
     def test_ten_scale_halves(self):
         self.assertEqual(normalize_rating(10), 5.0)
         self.assertEqual(normalize_rating(8), 4.0)

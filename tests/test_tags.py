@@ -104,6 +104,24 @@ class GetAllTagsMp3Tests(unittest.TestCase):
         id3.save(self.path)
         self.assertEqual(get_all_tags(self.path).rating, 4.0)
 
+    def test_wmp_zero_rating_shell_does_not_block_fallback(self):
+        # A play-count-only WMP POPM(rating=0) used to pin the rating at 0.0
+        # and stop the nonzero-POPM fallback from ever running.
+        from mutagen.id3 import ID3, POPM
+
+        id3 = ID3(self.path)
+        id3.delall("POPM")
+        id3.add(
+            POPM(
+                email="Windows Media Player 9 Series",
+                rating=0,
+                counter=5,
+            )
+        )
+        id3.add(POPM(email="no@email", rating=196))
+        id3.save(self.path)
+        self.assertEqual(get_all_tags(self.path).rating, 4.0)
+
     def test_multi_valued_tpe1_joins(self):
         from mutagen.id3 import ID3, TPE1
 
