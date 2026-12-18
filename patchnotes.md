@@ -1,5 +1,12 @@
 # lattice-music Patch Notes
 
+## v6.12.0 (2026-12-18): Drop vestigial mutagen guards and dead health parameter
+
+- mutagen is a mandatory runtime dependency, so the unreachable `HAVE_MUTAGEN_BASE`/`HAVE_MUTAGEN_MP3` optional-dependency shims are gone: the conditional import blocks in `tags.py` are direct imports now, and the 20 permanently dead guards across `tags.py`, `artwork.py`, `audit.py`, and `integrity.py` (including `artwork.py`'s checks beside its own hard top-level mutagen imports) are deleted with their dead early returns.
+- `run_health` loses the `verbose` parameter it never read: `lattice --health --verbose` produced byte-identical output, so the flag no longer forwards, and `lattice help health` now lists `--layout` (which the mode actually uses) instead of `--verbose`.
+
+Tracks #59.
+
 ## 2026-12-18 (no version bump: the docs sweep)
 
 - The living docs reconciled with the code: `.github/SECURITY.md` now describes the stdout-default reports, the full write-mode list, the subprocess surface, and the two read-only network lookups; the "retires in 6.8.0" claims became the unversioned migration-gated wording in README, spec, AGENTS, and the nine launcher banners (the tagged patchnotes entries keep their original text as release records); spec.md's §1/§2/§3 contradictions with §5 resolved and the layer list completed; help.py's stale touchpoint and report-default prose updated with docs/help.md regenerated; README's dead anchor, ingest examples (library root, not the staging inbox), launcher list, log paths, and mode/flag lists matched to the dispatch; the import skill's launcher invocations became the `lattice --*` forms; the unreferenced b7 research report pruned.

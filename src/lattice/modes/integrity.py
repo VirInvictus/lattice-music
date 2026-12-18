@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from lattice.tags import HAVE_MUTAGEN_MP3, MUTAGEN_MP3
+from lattice.tags import MUTAGEN_MP3
 from lattice.utils import (
     STDOUT_REPORT,
     _make_pbar,
@@ -472,8 +472,6 @@ def _find_files_by_ext_path(roots, ext: str) -> list[Path]:
 
 
 def _mutagen_header_info(path: Path) -> dict[str, Any]:
-    if not HAVE_MUTAGEN_MP3:
-        return {}
     try:
         audio = MUTAGEN_MP3(path)
         info = getattr(audio, "info", None)

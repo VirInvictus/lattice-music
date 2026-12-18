@@ -21,8 +21,6 @@ from lattice.modes.artwork import _get_image_size, _has_embedded_art
 from lattice.modes.playlists import _find_playlists, check_playlist
 from lattice.norm import QUOTE_DASH_FOLD as _NORM_QUOTE_DASH_FOLD
 from lattice.tags import (
-    HAVE_MUTAGEN_BASE,
-    HAVE_MUTAGEN_MP3,
     MUTAGEN_ID3,
     MUTAGEN_MP3,
     ReplayGainStatus,
@@ -417,10 +415,6 @@ def run_duplicates(
     album names, and track-level cross-library duplicates. Emits a single
     sectioned text report. With several roots, duplicates are detected across
     them (e.g. the same album living in two separate libraries)."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for duplicate detection.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     if not quiet and not json_mode:
         print(f"Scanning for duplicates under: {', '.join(roots)}")
@@ -940,10 +934,6 @@ def run_health_score(
     integrity walks remain their own modes). Albums scoring below 100 are
     listed with their point-by-point deductions; --verbose also lists the
     perfect ones."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for the health score.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     if not quiet and not json_mode:
         print(f"Scoring library health under: {', '.join(roots)}")
@@ -1101,10 +1091,6 @@ def run_tag_audit(
     fail_on_findings: bool = False,
 ) -> int:
     """Report audio files missing title, artist, track number, or genre."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for tag auditing.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     issues: list[dict[str, str]] = []
 
@@ -1235,10 +1221,6 @@ def run_bitrate_audit(
     fail_on_findings: bool = False,
 ) -> int:
     """Report audio files falling below a specified bitrate floor."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for bitrate auditing.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     issues: list[dict[str, str]] = []
 
@@ -1390,10 +1372,6 @@ def run_replaygain_audit(
     """Report per-album ReplayGain coverage. Format-aware: Opus R128 gain tags
     count as ReplayGain, so an album tagged the R128 way is not mis-flagged as
     untagged. Fully tagged albums are summarized and listed only with verbose."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for ReplayGain auditing.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     if not quiet and not json_mode:
         print(f"Auditing ReplayGain under: {', '.join(roots)}")
@@ -2042,7 +2020,6 @@ def run_health(
     layout: str = "{artist}/{album}",
     min_kbps: int = 192,
     min_res: int = 500,
-    verbose: bool = False,
     quiet: bool = False,
     json_mode: bool = False,
     _title: str = "lattice health - Library Health Digest",
@@ -2326,8 +2303,6 @@ def audit_id3_junk(path: str) -> dict[str, list[str]] | None:
     to v2.4, which would hide exactly the junk this reports. v2.2's
     three-letter frame names survive a raw load and are classified obsolete
     on sight."""
-    if not HAVE_MUTAGEN_MP3:
-        return None
     try:
         audio = MUTAGEN_MP3(path)
         if getattr(audio, "tags", None) is None:
@@ -2381,10 +2356,6 @@ def run_junk_frame_audit(
     exists around. Read-only, like every audit; stripping stays with the
     write modes and companions. MP3-only: the junk classes are ID3-era
     damage; Vorbis/MP4 containers carry no frame zoo."""
-    if not HAVE_MUTAGEN_MP3:
-        print("ERROR: mutagen is required for the junk frame audit.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     if not quiet:
         print(f"Auditing junk ID3 frames under: {', '.join(roots)}")

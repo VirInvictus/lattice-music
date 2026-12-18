@@ -20,8 +20,6 @@ from lattice.config import (
 )
 from lattice.tags import (
     FLAC,
-    HAVE_MUTAGEN_BASE,
-    HAVE_MUTAGEN_MP3,
     MP4,
     MUTAGEN_MP3,
     MutagenFile,
@@ -87,8 +85,6 @@ def _extract_art_from_opus(filepath: str) -> bytes | None:
 
 def _extract_art_from_mp3(filepath: str) -> bytes | None:
     """Extract embedded art from an MP3 file (ID3 APIC frame)."""
-    if not HAVE_MUTAGEN_MP3:
-        return None
     try:
         audio = MUTAGEN_MP3(filepath)
         if audio.tags is None:
@@ -188,10 +184,6 @@ def run_extract_art(
     root: str | list[str], *, quiet: bool = False, dry_run: bool = False
 ) -> int:
     """Walk tree, extract cover art to cover.jpg for directories that lack it."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for art extraction.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     extracted = 0
     skipped = 0
@@ -251,10 +243,6 @@ def run_extract_art(
 
 def run_missing_art(root: str | list[str], output: str, *, quiet: bool = False) -> int:
     """Report directories that have audio files but no cover art (folder or embedded)."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for art detection.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     missing: list[dict[str, str]] = []
 
@@ -371,10 +359,6 @@ def run_art_quality_audit(
     root: str | list[str], output: str, min_res: int, *, quiet: bool = False
 ) -> int:
     """Report extracted/folder covers below a resolution threshold."""
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for art quality auditing.", file=sys.stderr)
-        return 2
-
     roots = as_roots(root)
     issues: list[dict[str, str]] = []
 
@@ -656,10 +640,8 @@ def _mbid_for(first_audio: str) -> str | None:
     """The MusicBrainz release ID carried by the file's raw container tags,
     across the Vorbis / TXXX / MP4-freeform key spellings, or None. A UUID is
     the only shape the Cover Art Archive accepts."""
-    from lattice.tags import HAVE_MUTAGEN_BASE, MutagenFile
+    from lattice.tags import MutagenFile
 
-    if not HAVE_MUTAGEN_BASE:
-        return None
     try:
         audio = MutagenFile(first_audio)
     except Exception:
@@ -804,8 +786,6 @@ def embed_art_file(filepath: str, ext: str, img_data: bytes, mime: str) -> bool:
     Returns False (with a stderr line) on any failure; never raises."""
     try:
         if ext == ".mp3":
-            if not HAVE_MUTAGEN_MP3:
-                return False
             try:
                 tags = ID3(filepath)
             except ID3NoHeaderError:
@@ -873,9 +853,6 @@ def run_embed_art(
     never touched. Returns 1 when the root is unusable, the log is
     unopenable, or any file errored, else 0."""
     root = str(root)
-    if not HAVE_MUTAGEN_BASE:
-        print("ERROR: mutagen is required for art embedding.", file=sys.stderr)
-        return 2
     if not os.path.isdir(root):
         print(f"[!] Directory not found: {root}", file=sys.stderr)
         return 1

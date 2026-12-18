@@ -164,8 +164,6 @@ def read_replaygain(file_path: str, *, _audio=_UNOPENED) -> ReplayGainStatus:
     untagged file reports no gain, so it surfaces as missing in the audit.
     The private ``_audio`` seam takes an already-open container (the
     snapshot/export single-open path)."""
-    if not HAVE_MUTAGEN_BASE:
-        return ReplayGainStatus()
     try:
         if _audio is _UNOPENED:
             _audio = MutagenFile(file_path)
@@ -185,8 +183,6 @@ def read_tags_and_replaygain(
     flags, and the gain values: the snapshot/export paths used to open every
     file twice (once for the tags, once for the gains), doubling the disk
     opens and the mutagen parsing on the walks that touch every file."""
-    if not HAVE_MUTAGEN_BASE:
-        return (TagBundle(path=file_path), ReplayGainStatus(), (None, None))
     try:
         audio = MutagenFile(file_path)
     except Exception:
@@ -268,8 +264,6 @@ def read_replaygain_values_with_convention(
     convention is the reference the stored number was computed against --
     verifying an R128 gain against anything other than -23 LUFS reports a
     constant offset that is the convention, not a miswrite."""
-    if not HAVE_MUTAGEN_BASE:
-        return (None, None, None)
     try:
         audio = MutagenFile(file_path)
     except Exception:
@@ -280,33 +274,17 @@ def read_replaygain_values_with_convention(
 # --- Mutagen imports ---
 # This module centralizes mutagen imports for the package; `Picture` and
 # `MUTAGEN_MP3` are unused here but re-exported for modes/artwork.py,
-# modes/integrity.py, and scripts/slipcover.py.
-HAVE_MUTAGEN_BASE = False
-try:
-    from mutagen import File as MutagenFile
-    from mutagen.asf import ASF
-    from mutagen.flac import FLAC, Picture  # noqa: F401  (re-export)
-    from mutagen.id3 import ID3 as MUTAGEN_ID3  # noqa: F401  (re-export)
-    from mutagen.mp4 import MP4
-    from mutagen.oggvorbis import OggVorbis
-
-    try:
-        from mutagen.oggopus import OggOpus
-    except ImportError:
-
-        class OggOpus:  # type: ignore[no-redef]
-            pass
-
-    HAVE_MUTAGEN_BASE = True
-except ImportError:
-    pass
-
-try:
-    from mutagen.mp3 import MP3 as MUTAGEN_MP3  # noqa: F401  (re-export)
-
-    HAVE_MUTAGEN_MP3 = True
-except ImportError:
-    HAVE_MUTAGEN_MP3 = False
+# modes/integrity.py, and scripts/slipcover.py. mutagen is a mandatory
+# runtime dependency, so the old optional-dependency shims are gone
+# (issue #59): these imports cannot fail.
+from mutagen import File as MutagenFile
+from mutagen.asf import ASF
+from mutagen.flac import FLAC, Picture  # noqa: F401  (re-export)
+from mutagen.id3 import ID3 as MUTAGEN_ID3  # noqa: F401  (re-export)
+from mutagen.mp3 import MP3 as MUTAGEN_MP3  # noqa: F401  (re-export)
+from mutagen.mp4 import MP4
+from mutagen.oggopus import OggOpus
+from mutagen.oggvorbis import OggVorbis
 
 
 def _first_text(val) -> str | None:
@@ -401,8 +379,6 @@ def get_all_tags(file_path: str, *, _audio=_UNOPENED) -> TagBundle:
     """Extract all metadata in a single file open. The private ``_audio``
     seam hands in an already-open container (the snapshot/export single-open
     path); the sentinel default keeps the public behavior identical."""
-    if not HAVE_MUTAGEN_BASE:
-        return TagBundle(path=file_path)
 
     title = artist = album = genre = None
     trackno: int | None = None

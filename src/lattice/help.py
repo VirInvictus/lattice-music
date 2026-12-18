@@ -794,7 +794,7 @@ MODES: tuple[Mode, ...] = (
         "are the gates.",
         usage="lattice --health [ROOT] [--output PATH] [--json]",
         example="lattice --health ~/Music",
-        shared=("root", "output", "json", "verbose", "quiet"),
+        shared=("root", "output", "layout", "json", "quiet"),
         own=(
             Opt(
                 "min_bitrate",

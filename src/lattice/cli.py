@@ -770,7 +770,6 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 layout=args.layout,
                 min_kbps=args.min_bitrate,
                 min_res=args.min_art_res,
-                verbose=args.verbose,
                 quiet=args.quiet,
                 json_mode=args.json,
             )
