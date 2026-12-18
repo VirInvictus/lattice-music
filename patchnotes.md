@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.9.0 (2026-12-18): Route write-run output through shared helpers
+
+- New shared report sinks in `utils` (`report_writer` / `emit_report`) centralize resolve-output, parent creation, and the written-to footer, so a report reaches stdout even under `--quiet`: `--stats --json --quiet` used to print nothing, and an empty tree under `--stats --json` or `--replayGain --json` (empty tree, zero `--where` matches, all-skipped `--skip-tagged`) printed bare text or nothing instead of the machine envelope.
+- `--genreMap --revert` honors `--json` (a `genre_map_revert` run summary) and refuses `--where` with exit 2 (a recorded manifest has no tag rows to select); a refused restore or an unwritable revert manifest exits 1 instead of a silent 0; invalid-root errors go to stderr; and a zero-move quiet apply no longer creates an empty manifest file.
+- `--flac2opus` keeps its documented `--workers` (the dispatch silently dropped it, now listed in `lattice help flac2opus`), the flac2opus launcher forwards `-y`, the confirmation prompt says "keeping the original FLACs" under `--keep-flac`, an all-skipped apply is a clean no-op with no prompt and no log file, and `--quiet` no longer leaks banners or per-file lines to stdout (the log file still writes).
+- A zero-move plan in `--genreMap` and a zero-conversion apply in `--flac2opus` short-circuit before any prompt, log open, or manifest write.
+
+Tracks #57, #39, #40, and #32.
+
 ## v6.8.10 (2026-12-18): Correct integrity, audit, and parser edge behavior
 
 - Integrity: a failed FLAC decode with an unreadable header is CORRUPT, not "audio intact" (exit 1); --resume state flushes into a not-yet-existing report directory; an interrupt saves verdicts before waiting on workers, so a second Ctrl-C cannot lose the session; --resume without --output refuses even on an empty tree; and missing-decoder refusals print their one clean line under --quiet.

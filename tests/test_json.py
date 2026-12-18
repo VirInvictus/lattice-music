@@ -214,6 +214,62 @@ class CliContractRefusalTests(unittest.TestCase):
         self.assertIn("error:", err)
 
 
+class EarlyReturnJsonTests(unittest.TestCase):
+    """Empty trees and 0-match --where runs emit the same machine shape as
+    full runs: --stats used to print bare text (or nothing under --quiet)
+    and --replayGain left --json stdout unparseable or empty."""
+
+    def _out(self, argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli.main(argv)
+        return rc, buf.getvalue()
+
+    def test_stats_empty_tree_json_is_valid(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, out = self._out(["--stats", td, "--json"])
+            self.assertEqual(rc, 0)
+            doc = json.loads(out)
+            self.assertEqual(doc["mode"], "stats")
+            self.assertEqual(doc["payload"]["total_files"], 0)
+
+    def test_stats_quiet_json_reaches_stdout(self):
+        rc, out = self._out(
+            [
+                "--stats",
+                str(Path(__file__).parent / "fixtures" / "library"),
+                "--json",
+                "--quiet",
+            ]
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["mode"], "stats")
+
+    def test_replaygain_empty_tree_json_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, out = self._out(["--replayGain", td, "--json"])
+            self.assertEqual(rc, 0)
+            doc = json.loads(out)
+            self.assertEqual(doc["mode"], "replaygain")
+            self.assertTrue(doc["dry_run"])
+            self.assertEqual(doc["counts"]["albums_scanned"], 0)
+
+    def test_replaygain_zero_where_json_summary(self):
+        rc, out = self._out(
+            [
+                "--replayGain",
+                str(Path(__file__).parent / "fixtures" / "library"),
+                "--where",
+                "rating > 99",
+                "--json",
+            ]
+        )
+        self.assertEqual(rc, 0)
+        doc = json.loads(out)
+        self.assertEqual(doc["mode"], "replaygain")
+        self.assertEqual(doc["counts"]["albums"], 0)
+
+
 class FirstRunPromptTests(unittest.TestCase):
     """The first-run prompt must not persist a typo: a non-directory is
     re-asked, and only a real directory reaches config.json (the saved

@@ -1,4 +1,5 @@
 import contextlib
+import json
 import io
 import os
 import shutil
@@ -12,6 +13,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3, TXXX
 
 import lattice.tags as tags_mod
+from lattice import cli
 from lattice.config import AUDIO_EXTENSIONS as AUDIO_EXTS
 
 # The ReplayGain writer lives in the package (the 6.0.0 fold of
@@ -329,6 +331,37 @@ class MainApplyTests(_MainHarness):
         log_text = self._log_text()
         self.assertIn("RG RUN START [APPLY]", log_text)
         self.assertIn("nothing to scan", log_text)
+
+    def test_skip_everything_json_summary(self):
+        # The not-to-scan apply branch used to return under --json with
+        # empty stdout; it emits the write-run summary now (through the CLI
+        # dispatch: the script-shaped main has no --json face).
+        self._mp3("Tagged/01.mp3", tagged=True)
+        with (
+            self._which(),
+            mock.patch.object(replaygain, "scan_album") as sa,
+        ):
+            buf = io.StringIO()
+            with (
+                contextlib.redirect_stdout(buf),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                rc = cli.main(
+                    [
+                        "--replayGain",
+                        str(self.root),
+                        "--apply",
+                        "--skip-tagged",
+                        "--json",
+                    ]
+                )
+        sa.assert_not_called()
+        self.assertEqual(rc, 0)
+        doc = json.loads(buf.getvalue())
+        self.assertEqual(doc["mode"], "replaygain")
+        self.assertFalse(doc["dry_run"])
+        self.assertEqual(doc["counts"]["albums_scanned"], 0)
+        self.assertEqual(doc["counts"]["skipped_tagged"], 1)
 
     def test_declined_prompt_logs_abort(self):
         self._mp3("Album/01.mp3")

@@ -10,9 +10,9 @@ from lattice.utils import (
     is_audio,
     iter_audio_dirs,
     json_report,
-    open_report,
     parse_layout,
     read_tags_concurrent,
+    emit_report,
 )
 
 # =====================================
@@ -76,9 +76,16 @@ def run_stats(
 
     total_files = count_audio_files(roots)
     if total_files == 0:
-        if not quiet and not utils.in_session():
-            print(f"No audio files found under: {', '.join(roots)}")
-        return ""
+        # A valid report on the same faces as every other count: --json gets
+        # the json_report envelope, text gets the notice, --output gets the
+        # file, stdout stays stdout. The old bare print returned "" and left
+        # machine consumers with unparseable stdout.
+        if json_mode:
+            report = json_report("stats", roots, 0, {"total_files": 0})
+        else:
+            report = f"No audio files found under: {', '.join(roots)}\n"
+        emit_report(output, report, quiet=quiet, label="Statistics")
+        return report
 
     if not quiet and not json_mode and not utils.in_session():
         print(f"Scanning {total_files} files under: {', '.join(roots)}")
@@ -300,18 +307,15 @@ def run_stats(
                 1,
             )
 
-    # Write to file if output specified, otherwise stdout ("-" pipes too)
+    # Write to file if output specified, otherwise stdout ("-" pipes too).
+    # The report itself is never quiet-suppressed (issue #39: --json --quiet
+    # used to produce empty stdout); quiet only drops the separator line.
     if output and output != "-":
-        out_path = os.path.abspath(output)
-        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-        with open_report(out_path) as out_file:
-            out_file.write(report)
-        if not quiet and not utils.in_session():
-            print(f"\nStatistics written to: {out_path}")
+        emit_report(output, report, quiet=quiet, label="Statistics")
     else:
-        if not quiet and not utils.in_session():
-            if not json_mode:
-                print()
+        if not quiet and not json_mode and not utils.in_session():
+            print()
+        if not utils.in_session():
             print(report, end="")
 
     return report

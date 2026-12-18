@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import re
 import shutil
 import tempfile
@@ -1217,6 +1218,63 @@ class ManifestWriteAheadTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual((src / "01.mp3").read_text(encoding="utf-8"), "x")
         self.assertEqual((dst / "02.mp3").read_text(encoding="utf-8"), "y")
+
+    def test_revert_refused_move_exits_1(self):
+        # A refused restore (the revert's own manifest cannot take the undo
+        # record) is a failed revert: the old unconditional return 0 let a
+        # caller believe every move came back. The tree is the post-apply
+        # shape: the file lives at the destination, the source is gone.
+        shutil.rmtree(self.root / "A")
+        (self.root / "Rock/A").mkdir(parents=True)
+        (self.root / "Rock/A/01.mp3").write_text("moved", encoding="utf-8")
+        src = self.root / "A"
+        dst = self.root / "Rock/A"
+        self.man.write_text(
+            f"# header\n{src}\t{dst}\t2026-12-01T00:00:00\tcompleted\n",
+            encoding="utf-8",
+        )
+        revert_manifest = self.man.with_suffix(".revert.tsv")
+        revert_manifest.symlink_to("/dev/full")
+        rc = gf.revert(self.man, dry_run=False, quiet=True)
+        self.assertEqual(rc, 1)
+        # Nothing moved: the refused restore leaves the applied layout.
+        self.assertTrue((dst / "01.mp3").exists())
+        self.assertFalse(src.exists())
+
+    def test_revert_json_summary(self):
+        shutil.rmtree(self.root / "A")
+        (self.root / "Rock/A").mkdir(parents=True)
+        (self.root / "Rock/A/01.mp3").write_text("moved", encoding="utf-8")
+        src = self.root / "A"
+        dst = self.root / "Rock/A"
+        self.man.write_text(
+            f"# header\n{src}\t{dst}\t2026-12-01T00:00:00\tcompleted\n",
+            encoding="utf-8",
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = gf.revert(self.man, dry_run=False, quiet=True, json_mode=True)
+        self.assertEqual(rc, 0)
+        doc = json.loads(out.getvalue())
+        self.assertEqual(doc["mode"], "genre_map_revert")
+        self.assertFalse(doc["dry_run"])
+        self.assertEqual(doc["counts"]["moved_revert"], 1)
+        self.assertTrue((src / "01.mp3").exists())
+
+    def test_zero_move_quiet_apply_creates_no_manifest(self):
+        # A quiet apply with an empty plan used to fall through to the
+        # Runner and create an empty manifest TSV. An unknown --only-genre
+        # filters the plan down to nothing.
+        manifest = self.root / "genre_foldermap.manifest.tsv"
+        rc = gf.run_genremap(
+            self.root,
+            apply=True,
+            quiet=True,
+            only_genres=["NoSuchGenre"],
+            log_path=str(manifest),
+        )
+        self.assertEqual(rc, 0)
+        self.assertFalse(manifest.exists())
 
     def test_run_genremap_refuses_on_an_unwritable_manifest(self):
         # The issue's own repro shape: a manifest that accepts the open but

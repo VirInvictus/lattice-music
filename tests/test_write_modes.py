@@ -733,6 +733,8 @@ class FoldedScriptModeWiringTests(unittest.TestCase):
         self.assertEqual(m.call_args.kwargs.get("fetch"), True)
 
     def test_flac2opus_flags_plumb_through(self):
+        # --workers reaches the mode (the docs promised it; the dispatch
+        # silently dropped it before v6.9.0).
         with mock.patch.object(cli, "run_flac2opus", return_value=0) as m:
             cli.main(
                 [
@@ -741,11 +743,14 @@ class FoldedScriptModeWiringTests(unittest.TestCase):
                     "--apply",
                     "--bitrate",
                     "160",
+                    "--workers",
+                    "8",
                     "--keep-flac",
                 ]
             )
         self.assertEqual(m.call_args.kwargs.get("dry_run"), False)
         self.assertEqual(m.call_args.kwargs.get("bitrate"), 160)
+        self.assertEqual(m.call_args.kwargs.get("workers"), 8)
         self.assertEqual(m.call_args.kwargs.get("keep_flac"), True)
 
     def test_rerate_dry_run_by_default_and_apply_opts_in(self):

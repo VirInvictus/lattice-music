@@ -176,6 +176,38 @@ def resolve_output(output: str | None) -> str:
 
 
 @contextmanager
+def report_writer(output, *, quiet: bool = False, label: str = "Report"):
+    """The shared report sink (v6.9.0, issue #57): resolve_output, parent
+    creation, open_report, and the non-stdout footer in one place, so no
+    writer can silently drop stdout under --quiet or mistype the newline.
+    Yields (handle, resolved_path); the handle is stdout for "-" and None
+    output, and quiet suppresses only the footer, never the report."""
+    out_path = resolve_output(output)
+    if out_path != STDOUT_REPORT:
+        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    with open_report(out_path) as f:
+        yield f, out_path
+    if not quiet and out_path != STDOUT_REPORT:
+        print(f"\n{label} written to: {out_path}")
+
+
+def emit_report(
+    output, report: str, *, quiet: bool = False, label: str = "Report"
+) -> str:
+    """Write a report that already exists as one string (stats' shape): the
+    file branch through report_writer, the stdout branch unconditionally
+    unless a vir_tui session owns the terminal (its redraws would fight the
+    print). Returns the resolved path."""
+    if resolve_output(output) != STDOUT_REPORT:
+        with report_writer(output, quiet=quiet, label=label) as (f, out_path):
+            f.write(report)
+        return out_path
+    if not in_session():
+        print(report, end="")
+    return STDOUT_REPORT
+
+
+@contextmanager
 def open_report(path: str):
     """Yield a text stream for a report: the file at `path`, or stdout when
     path is '-' (`--output -`), so a report pipes without a temp file."""

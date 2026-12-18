@@ -252,7 +252,28 @@ def run_replaygain(
 
     albums = find_album_dirs(root, AUDIO_EXTENSIONS)
     if not albums:
-        print(f"No audio files found under: {root}")
+        # A machine shape on every face: --json gets the write-run summary
+        # (the old bare print left unparseable text on a --json stdout).
+        if json_mode:
+            print(
+                json_summary(
+                    "replaygain",
+                    root,
+                    dry_run,
+                    {
+                        "albums": 0,
+                        "albums_scanned": 0,
+                        "files": 0,
+                        "skipped_tagged": 0,
+                        "nested_skipped": 0,
+                        "noops": 0,
+                        "errors": 0,
+                    },
+                ),
+                end="",
+            )
+        elif not quiet:
+            print(f"No audio files found under: {root}")
         return 0
 
     if where is not None:
@@ -268,7 +289,25 @@ def run_replaygain(
                 scoped.append((dirpath, audio))
         albums = scoped
         if not albums:
-            if not quiet:
+            if json_mode:
+                print(
+                    json_summary(
+                        "replaygain",
+                        root,
+                        dry_run,
+                        {
+                            "albums": 0,
+                            "albums_scanned": 0,
+                            "files": 0,
+                            "skipped_tagged": 0,
+                            "nested_skipped": 0,
+                            "noops": 0,
+                            "errors": 0,
+                        },
+                    ),
+                    end="",
+                )
+            elif not quiet:
                 print("No albums match the --where rule; nothing to do.")
             return 0
 
@@ -391,7 +430,24 @@ def run_replaygain(
             )
             log("RG RUN END [APPLY]")
             log("=" * 70)
-            if not quiet and not json_mode:
+            if json_mode:
+                print(
+                    json_summary(
+                        "replaygain",
+                        root,
+                        False,
+                        {
+                            "albums_scanned": 0,
+                            "files": 0,
+                            "skipped_tagged": skipped_tagged,
+                            "nested_skipped": len(nested),
+                            "noops": 0,
+                            "errors": 0,
+                        },
+                    ),
+                    end="",
+                )
+            elif not quiet:
                 print(
                     f"Nothing to scan ({skipped_tagged} album(s) already tagged, "
                     f"{len(nested)} nested parent(s) skipped)."

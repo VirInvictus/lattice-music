@@ -12,6 +12,7 @@ import io
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -258,6 +259,89 @@ class RunFlac2OpusTests(unittest.TestCase):
         self.assertIn("converted 01.flac -> Opus", log)
         self.assertIn("-> converted 1; 0 skipped stems; 0 error(s).", log)
         self.assertIn('"dry_run": false', out.getvalue())
+
+    def test_zero_planned_apply_never_prompts_and_never_logs(self):
+        # Every stem already has its .opus: the never-overwrite rule makes
+        # this a clean no-op with no confirmation and no log file (the old
+        # flow prompted to "convert 0 files and delete the FLACs").
+        (self.root / "01.opus").write_bytes(b"PRESERVE")
+        with (
+            mock.patch.object(
+                transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+            ),
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(transcode, "confirm") as confirm,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = run_flac2opus(self.root, dry_run=False, quiet=True, json_mode=True)
+        confirm.assert_not_called()
+        self.assertEqual(rc, 0)
+        self.assertEqual((self.root / "01.opus").read_bytes(), b"PRESERVE")
+        self.assertFalse((self.root / "flac2opus.log").exists())
+        doc = json.loads(out.getvalue())
+        self.assertEqual(doc["counts"]["converted"], 0)
+        self.assertEqual(doc["counts"]["skipped_existing"], 1)
+
+    def test_keep_flac_prompt_describes_keeping(self):
+        # The prompt used to claim the FLACs would be deleted whatever
+        # --keep-flac said.
+        with (
+            mock.patch.object(
+                transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+            ),
+            mock.patch.object(sys.stdin, "isatty", return_value=True),
+            mock.patch.object(transcode, "confirm", return_value=False) as confirm,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            rc = run_flac2opus(self.root, dry_run=False, keep_flac=True, quiet=True)
+        self.assertEqual(rc, 0)
+        prompt = confirm.call_args.args[0]
+        self.assertIn("keeping the original FLACs", prompt)
+        self.assertNotIn("delete", prompt)
+
+    def test_quiet_apply_writes_log_but_no_stdout(self):
+        # The quiet leak: banners, the per-file log lines, and the summary
+        # all reached stdout under --quiet; only the log file may.
+        duration = FLAC(self.flac).info.length
+
+        def encode(cmd, **_kwargs):
+            Path(cmd[-1]).write_bytes(b"encoded Opus")
+
+        with (
+            mock.patch.object(
+                transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+            ),
+            mock.patch.object(transcode.subprocess, "run", side_effect=encode),
+            mock.patch.object(
+                transcode,
+                "OggOpus",
+                side_effect=lambda _path: _FakeOpus(duration),
+            ),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = run_flac2opus(self.root, dry_run=False, quiet=True)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue(), "")
+        log = (self.root / "flac2opus.log").read_text(encoding="utf-8")
+        self.assertIn("FLAC2OPUS RUN START", log)
+        self.assertIn("converted 01.flac -> Opus", log)
+
+    def test_launcher_yes_forwards_assume_yes(self):
+        import importlib.util
+
+        script = Path(__file__).parents[1] / "scripts" / "flac2opus.py"
+        spec = importlib.util.spec_from_file_location("flac2opus_launcher", script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch.object(transcode, "run_flac2opus", return_value=0) as run,
+            contextlib.redirect_stderr(io.StringIO()),
+            mock.patch.object(sys, "argv", ["flac2opus.py", td, "-y"]),
+        ):
+            rc = mod.main()
+        self.assertEqual(rc, 0)
+        self.assertIs(run.call_args.kwargs.get("assume_yes"), True)
 
     def test_commit_failure_cleans_temp_and_other_tracks_still_convert(self):
         other = self.root / "02.flac"

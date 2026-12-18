@@ -185,6 +185,97 @@ def run_flac2opus(
         print(f"Target: {root}")
         print(f"Bitrate: {bitrate}kbps\n")
 
+    # Scan before the log opens: the no-op and dry-run faces never create or
+    # append flac2opus.log.
+    files: list[str] = []
+    for _r, dirpath, _dirs, filenames in iter_audio_dirs(root):
+        for fn in sorted(filenames):
+            if fn.lower().endswith(".flac"):
+                files.append(os.path.join(dirpath, fn))
+    # Stems that would be skipped (the never-overwrite rule) are counted
+    # up front so the preview and the JSON summary agree with the apply.
+    skipped_existing = sum(
+        1 for f in files if os.path.exists(os.path.splitext(f)[0] + ".opus")
+    )
+    planned = [f for f in files if not os.path.exists(os.path.splitext(f)[0] + ".opus")]
+
+    if not files:
+        if json_mode:
+            print(
+                json_summary(
+                    "flac2opus",
+                    root,
+                    dry_run,
+                    {
+                        "scanned": 0,
+                        "converted": 0,
+                        "skipped_existing": 0,
+                        "errors": 0,
+                    },
+                ),
+                end="",
+            )
+        elif not quiet:
+            print(ui.success("No FLAC files found. Nothing to do."))
+        return 0
+
+    if not quiet and not json_mode:
+        head = "[DRY RUN] " if dry_run else ""
+        print(
+            f"{head}Found {len(files)} FLAC file(s) under {root} "
+            f"({skipped_existing} already have a same-stem .opus)\n"
+        )
+
+    if dry_run:
+        if json_mode:
+            print(
+                json_summary(
+                    "flac2opus",
+                    root,
+                    True,
+                    {
+                        "scanned": len(files),
+                        "converted": len(planned),
+                        "skipped_existing": skipped_existing,
+                        "errors": 0,
+                    },
+                ),
+                end="",
+            )
+            return 0
+        if not quiet:
+            for f in planned:
+                print(f"  {os.path.relpath(f, root)}")
+            print("\nDry run: no files converted.")
+        return 0
+
+    if not planned:
+        # Every FLAC already has a same-stem .opus: the never-overwrite rule
+        # makes this a clean no-op, so no prompt and no log entry.
+        if json_mode:
+            print(
+                json_summary(
+                    "flac2opus",
+                    root,
+                    False,
+                    {
+                        "scanned": len(files),
+                        "converted": 0,
+                        "skipped_existing": skipped_existing,
+                        "errors": 0,
+                    },
+                ),
+                end="",
+            )
+        elif not quiet:
+            print(
+                ui.success(
+                    f"All {len(files)} FLAC file(s) already have a same-stem "
+                    ".opus. Nothing to convert."
+                )
+            )
+        return 0
+
     log_fh = None
     if not dry_run:
         try:
@@ -194,139 +285,76 @@ def run_flac2opus(
             return 1
 
     def log(msg: str) -> None:
-        if not json_mode:
+        # Quiet keeps the log file (the v6.8.7 contract) but leaks nothing
+        # to stdout.
+        if not quiet and not json_mode:
             ui.tqdm.write(msg)
         if log_fh is not None:
             ts = datetime.now().isoformat(timespec="seconds")
             log_fh.write(f"[{ts}] {ui.color(msg, '')}\n")
 
-    try:
-        files: list[str] = []
-        for _r, dirpath, _dirs, filenames in iter_audio_dirs(root):
-            for fn in sorted(filenames):
-                if fn.lower().endswith(".flac"):
-                    files.append(os.path.join(dirpath, fn))
-        # Stems that would be skipped (the never-overwrite rule) are counted
-        # up front so the preview and the JSON summary agree with the apply.
-        skipped_existing = sum(
-            1 for f in files if os.path.exists(os.path.splitext(f)[0] + ".opus")
+    if not assume_yes and not json_mode and sys.stdin.isatty():
+        ask_prompt = (
+            f"\nConvert {len(planned)} FLAC file(s) to Opus (keeping the "
+            "original FLACs)?"
+            if keep_flac
+            else f"\nConvert {len(planned)} FLAC file(s) to Opus and delete the FLACs?"
         )
-        planned = [
-            f for f in files if not os.path.exists(os.path.splitext(f)[0] + ".opus")
-        ]
-
-        if not files:
-            if json_mode:
-                print(
-                    json_summary(
-                        "flac2opus",
-                        root,
-                        dry_run,
-                        {
-                            "scanned": 0,
-                            "converted": 0,
-                            "skipped_existing": 0,
-                            "errors": 0,
-                        },
-                    ),
-                    end="",
-                )
-            else:
-                print(ui.success("No FLAC files found. Nothing to do."))
-            return 0
-
-        if not json_mode:
-            head = "[DRY RUN] " if dry_run else ""
-            print(
-                f"{head}Found {len(files)} FLAC file(s) under {root} "
-                f"({skipped_existing} already have a same-stem .opus)\n"
-            )
-
-        if dry_run:
-            if json_mode:
-                print(
-                    json_summary(
-                        "flac2opus",
-                        root,
-                        True,
-                        {
-                            "scanned": len(files),
-                            "converted": len(planned),
-                            "skipped_existing": skipped_existing,
-                            "errors": 0,
-                        },
-                    ),
-                    end="",
-                )
-                return 0
-            for f in planned:
-                print(f"  {os.path.relpath(f, root)}")
-            print("\nDry run: no files converted.")
-            return 0
-
-        if not assume_yes and not json_mode and sys.stdin.isatty():
-            try:
-                proceed = confirm(
-                    f"\nConvert {len(planned)} FLAC file(s) to Opus and delete "
-                    "the FLACs?",
-                    danger=True,
-                )
-            except EOFError:
-                proceed = False
-            if not proceed:
-                log("Aborted by user; no files converted.")
-                return 0
-
-        log(
-            f"FLAC2OPUS RUN START: {root} @ {bitrate}kbps "
-            f"({len(planned)} planned, {skipped_existing} skipped stems)"
-        )
-        converted = 0
-        errors = 0
-        pbar = _make_pbar(len(planned), ui.info("Converting FLAC to Opus"), quiet)
-
-        def work(path: str):
-            ok, err = convert_flac_to_opus(path, bitrate, keep_flac=keep_flac)
-            return path, ok, err
-
         try:
-            with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-                futures = [ex.submit(work, f) for f in planned]
-                for fut in as_completed(futures):
-                    path, ok, err = fut.result()
-                    rel = os.path.relpath(path, root)
-                    if ok:
-                        converted += 1
-                        log(f"  converted {rel} -> Opus")
-                    else:
-                        errors += 1
-                        log(f"  [!] {rel}: {err}")
-                    pbar.update(1)
-        finally:
-            pbar.close()
-        log(
-            f"-> converted {converted}; {skipped_existing} skipped stems; "
-            f"{errors} error(s)."
-        )
-        if json_mode:
-            print(
-                json_summary(
-                    "flac2opus",
-                    root,
-                    False,
-                    {
-                        "scanned": len(files),
-                        "converted": converted,
-                        "skipped_existing": skipped_existing,
-                        "errors": errors,
-                    },
-                ),
-                end="",
-            )
-        if errors:
-            return 1
-    finally:
-        if log_fh is not None:
+            proceed = confirm(ask_prompt, danger=not keep_flac)
+        except EOFError:
+            proceed = False
+        if not proceed:
+            log("Aborted by user; no files converted.")
             log_fh.close()
+            return 0
 
-    return 0
+    log(
+        f"FLAC2OPUS RUN START: {root} @ {bitrate}kbps "
+        f"({len(planned)} planned, {skipped_existing} skipped stems)"
+    )
+    converted = 0
+    errors = 0
+    pbar = _make_pbar(len(planned), ui.info("Converting FLAC to Opus"), quiet)
+
+    def work(path: str):
+        ok, err = convert_flac_to_opus(path, bitrate, keep_flac=keep_flac)
+        return path, ok, err
+
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+            futures = [ex.submit(work, f) for f in planned]
+            for fut in as_completed(futures):
+                path, ok, err = fut.result()
+                rel = os.path.relpath(path, root)
+                if ok:
+                    converted += 1
+                    log(f"  converted {rel} -> Opus")
+                else:
+                    errors += 1
+                    log(f"  [!] {rel}: {err}")
+                pbar.update(1)
+    finally:
+        pbar.close()
+    log(
+        f"-> converted {converted}; {skipped_existing} skipped stems; "
+        f"{errors} error(s)."
+    )
+    if json_mode:
+        print(
+            json_summary(
+                "flac2opus",
+                root,
+                False,
+                {
+                    "scanned": len(files),
+                    "converted": converted,
+                    "skipped_existing": skipped_existing,
+                    "errors": errors,
+                },
+            ),
+            end="",
+        )
+    if log_fh is not None:
+        log_fh.close()
+    return 1 if errors else 0

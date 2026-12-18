@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Shared output helpers and contracts | v6.9.0 (2026-12-18) | `utils` report sinks, stats/replaygain early-return JSON, genreMap revert json/where/refusal discipline, and the flac2opus workers/prompt/quiet fixes (#57, #39, #40, #32) |
 | Integrity, audit, and parser correctness | v6.8.10 (2026-12-18) | Headerless-LOSTSYNC verdicts, resume persistence and refusals, health/score agreement, dupe grouping, R128 album verification, junk counts, and rule/parser edges (#34, #42, #43) |
 | TUI dispatch and CLI contracts | v6.8.9 (2026-12-18) | Bound TUI ingest and ffmpeg prompts, console-script terminal reset, the clean-error net, blank `--diff`, `help --help`, and validated first-run prompts (#31, #44) |
 | Test-suite trust | v6.8.8 (2026-12-18) | TTY-safe `unittest discover`, host-config isolation, direct-run completeness, and integrity builder argv pins (#45, #30) |

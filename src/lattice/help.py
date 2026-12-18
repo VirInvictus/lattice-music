@@ -971,7 +971,8 @@ MODES = MODES + (
         "REPLAYGAIN_* stamps are not copied (wrong reference for Opus); "
         "rescan with --replayGain. Requires ffmpeg (exit 2 without it). "
         "Write mode: dry-run by default, logged to <root>/flac2opus.log.",
-        usage="lattice --flac2opus ROOT [--apply] [--bitrate KBPS] [--keep-flac]",
+        usage="lattice --flac2opus ROOT [--apply] [--bitrate KBPS] "
+        "[--workers N] [--keep-flac]",
         example="lattice --flac2opus ~/Music --dry-run\n"
         "lattice --flac2opus ~/Music --apply --bitrate 160",
         shared=("root_one", "json", "apply", "dry_run", "quiet"),
@@ -980,6 +981,11 @@ MODES = MODES + (
                 "bitrate",
                 "--bitrate KBPS",
                 "Opus bitrate in kbps (default 128).",
+            ),
+            Opt(
+                "workers",
+                "--workers N",
+                "Parallel conversion workers (default 4).",
             ),
             Opt(
                 "keep_flac",

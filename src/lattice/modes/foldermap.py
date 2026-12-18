@@ -594,11 +594,18 @@ def parse_manifest(lines) -> list[tuple[str, str]]:
     return pairs
 
 
-def revert(manifest_path: Path, dry_run: bool, quiet: bool) -> int:
+def revert(
+    manifest_path: Path, dry_run: bool, quiet: bool, *, json_mode: bool = False
+) -> int:
     if not manifest_path.is_file():
         print(f"error: no manifest at {manifest_path}", file=sys.stderr)
         return 1
-    raw_lines = manifest_path.read_text(encoding="utf-8").splitlines()
+    try:
+        raw_lines = manifest_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        # An unreadable manifest is a failed revert, not a traceback.
+        print(f"error: cannot read manifest {manifest_path}: {e}", file=sys.stderr)
+        return 1
     pairs = parse_manifest(raw_lines)
     # Each apply move now records a pending intent row before it runs and its
     # completed row after, so a move's (src, dst) can appear twice. Iterating
@@ -608,44 +615,69 @@ def revert(manifest_path: Path, dry_run: bool, quiet: bool) -> int:
     # restore goes through do_move, so it is logged, appended to the
     # .revert.tsv manifest (itself replayable), counted, and — in a dry-run —
     # recorded in `removed` so prune_up predicts the prunes apply performs.
-    with Runner(manifest_path.with_suffix(".revert.tsv"), dry_run, quiet) as runner:
-        prune_parents: set[Path] = set()
-        restored: set[tuple[str, str]] = set()
-        # Reverse order so nested moves undo cleanly (deepest dst first).
-        for src, dst in ui.tqdm(reversed(pairs), desc=ui.info("Reverting moves")):
-            if (src, dst) in restored:
-                continue
-            srcp, dstp = Path(src), Path(dst)
-            if not dstp.exists() and srcp.exists():
-                # A pending intent whose move never applied (interrupted
-                # between the record and the rename): nothing to undo,
-                # nothing to overwrite.
-                runner._emit(f"UNAPPLIED (skipped): {srcp}")
-                runner.stats["unapplied"] += 1
-                continue
-            if not dstp.exists():
-                runner._emit(f"MISSING (already reverted?): {dstp}")
-                runner.stats["missing"] += 1
-                continue
-            if srcp.exists():
-                # Covers both occupants present (a collision the two-path
-                # inference refuses to overwrite) and a genuinely occupied
-                # source from an older manifest.
-                runner._emit(f"SRC EXISTS (skipped): {srcp}")
-                runner.stats["src_exists"] += 1
-                continue
-            runner.do_move(dstp, srcp, "revert")
-            restored.add((src, dst))
-            prune_parents.add(dstp.parent)
-        # Clear out the genre/artist/album dirs vacated by the revert, walking
-        # up from each and stopping at the first still-populated ancestor.
-        for d in ui.tqdm(
-            sorted(prune_parents, key=lambda p: len(p.parts), reverse=True),
-            desc=ui.info("Pruning directories"),
-        ):
-            runner.prune_up(d)
+    try:
+        with Runner(manifest_path.with_suffix(".revert.tsv"), dry_run, quiet) as runner:
+            _revert_moves(manifest_path, pairs, runner, dry_run, quiet, json_mode)
+    except OSError as e:
+        # A revert whose undo records (or its own manifest) cannot be written
+        # is a failed run, not a traceback: the same discipline run_genremap
+        # applies to its Runner.
+        print(f"error: revert failed: {e}", file=sys.stderr)
+        return 1
+    refused = runner.stats.get("manifest_refused", 0) or runner.stats.get(
+        "cross_device_refused", 0
+    )
+    return 1 if refused else 0
+
+
+def _revert_moves(manifest_path, pairs, runner, dry_run, quiet, json_mode) -> None:
+    """The revert body inside the Runner context (extracted so the OSError
+    guard in revert() wraps the whole run, __exit__'s manifest close
+    included)."""
+    prune_parents: set[Path] = set()
+    restored: set[tuple[str, str]] = set()
+    # Reverse order so nested moves undo cleanly (deepest dst first).
+    for src, dst in ui.tqdm(reversed(pairs), desc=ui.info("Reverting moves")):
+        if (src, dst) in restored:
+            continue
+        srcp, dstp = Path(src), Path(dst)
+        if not dstp.exists() and srcp.exists():
+            # A pending intent whose move never applied (interrupted
+            # between the record and the rename): nothing to undo,
+            # nothing to overwrite.
+            runner._emit(f"UNAPPLIED (skipped): {srcp}")
+            runner.stats["unapplied"] += 1
+            continue
+        if not dstp.exists():
+            runner._emit(f"MISSING (already reverted?): {dstp}")
+            runner.stats["missing"] += 1
+            continue
+        if srcp.exists():
+            # Covers both occupants present (a collision the two-path
+            # inference refuses to overwrite) and a genuinely occupied
+            # source from an older manifest.
+            runner._emit(f"SRC EXISTS (skipped): {srcp}")
+            runner.stats["src_exists"] += 1
+            continue
+        runner.do_move(dstp, srcp, "revert")
+        restored.add((src, dst))
+        prune_parents.add(dstp.parent)
+    # Clear out the genre/artist/album dirs vacated by the revert, walking
+    # up from each and stopping at the first still-populated ancestor.
+    for d in ui.tqdm(
+        sorted(prune_parents, key=lambda p: len(p.parts), reverse=True),
+        desc=ui.info("Pruning directories"),
+    ):
+        runner.prune_up(d)
+    if json_mode:
+        print(
+            json_summary(
+                "genre_map_revert", manifest_path, dry_run, dict(runner.stats)
+            ),
+            end="",
+        )
+    else:
         _print_summary(runner.stats, dry_run, label="revert", quiet=quiet)
-    return 0
 
 
 # ============================ mode entry points ============================
@@ -700,10 +732,14 @@ def run_genremap(
     record could not be made durable, else 0."""
     directory = Path(root).resolve()
     if not directory.is_dir():
-        print(ui.error(f"{directory} is not a directory"))
+        # One clean line on stderr: under --json these used to pollute the
+        # machine stdout stream.
+        print(ui.error(f"{directory} is not a directory"), file=sys.stderr)
         return 1
     if not looks_like_library(directory):
-        print(ui.error(f"{directory} has no subfolders; refusing to run"))
+        print(
+            ui.error(f"{directory} has no subfolders; refusing to run"), file=sys.stderr
+        )
         return 1
 
     staging = staging or None
@@ -725,20 +761,28 @@ def run_genremap(
         refile_mismatched,
     )
 
-    if not quiet and not json_mode:
-        if issues:
-            print(ui.warn(f"--- {len(issues)} issue(s) flagged for review ---"))
-            for msg in issues:
-                print(ui.warn(f"  {msg}"))
-            print()
+    if not quiet and not json_mode and issues:
+        print(ui.warn(f"--- {len(issues)} issue(s) flagged for review ---"))
+        for msg in issues:
+            print(ui.warn(f"  {msg}"))
+        print()
 
-        if not moves:
+    if not moves:
+        # Handled before the Runner opens (a quiet apply used to fall through
+        # and create an empty manifest file) and before any prompt: a zero
+        # plan is a clean no-op with a machine shape under --json.
+        if json_mode:
+            print(
+                json_summary("genre_map", directory, not apply, {}),
+                end="",
+            )
+        elif not quiet:
             print(
                 ui.info(
                     "No moves to make (everything already in place, or filtered out)."
                 )
             )
-            return 0
+        return 0
 
     try:
         with Runner(manifest, dry_run=not apply, quiet=quiet or json_mode) as runner:

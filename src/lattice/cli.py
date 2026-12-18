@@ -792,10 +792,21 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 # fall through and run the forward move.
                 print("error: blank --revert manifest path", file=sys.stderr)
                 return 2
+            if where is not None:
+                # A revert replays a recorded manifest; a tag rule has no
+                # rows to select, so scoping it would silently lie (issue
+                # #40, Option A: --json is supported, --where refuses).
+                print(
+                    "error: --where cannot scope a --revert (it replays the "
+                    "recorded manifest)",
+                    file=sys.stderr,
+                )
+                return 2
             return revert_genremap(
                 Path(args.revert).resolve(),
                 dry_run=args.dry_run or not args.apply,
                 quiet=args.quiet,
+                json_mode=args.json,
             )
         if (
             args.clean
@@ -860,6 +871,7 @@ def _dispatch(argv: list[str] | None = None) -> int:
                     dry_run=dry_run,
                     bitrate=args.bitrate,
                     keep_flac=args.keep_flac,
+                    workers=args.workers,
                     quiet=args.quiet,
                     json_mode=args.json,
                 )
