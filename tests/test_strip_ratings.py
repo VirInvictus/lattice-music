@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -196,6 +197,13 @@ class StripRatingsRunTests(unittest.TestCase):
         album.mkdir(parents=True)
         shutil.copy(MP3_SRC, album / "01.mp3")
         shutil.copy(FLAC_SRC, album / "02.flac")
+        # run_stripratings resolves the protection roots from the host
+        # config when none are passed; point it at the test's temp dir.
+        cfg = mock.patch(
+            "lattice.config.CONFIG_FILE", str(Path(self._tmp.name) / "config.json")
+        )
+        cfg.start()
+        self.addCleanup(cfg.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -258,6 +266,17 @@ class StripRatingsDispatchTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.track = self.root / "t.mp3"
         shutil.copy(MP3_SRC, self.track)
+        # Non-TTY stdin (the apply pass's confirm gate must not block
+        # discover on a TTY) and an isolated config.json (the dispatch
+        # resolves the layout and protection roots from the host config).
+        not_tty = mock.patch.object(sys.stdin, "isatty", return_value=False)
+        not_tty.start()
+        self.addCleanup(not_tty.stop)
+        cfg = mock.patch(
+            "lattice.config.CONFIG_FILE", str(Path(self._tmp.name) / "config.json")
+        )
+        cfg.start()
+        self.addCleanup(cfg.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -397,6 +416,13 @@ class StripRatingsHardeningTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        # The protection roots default to the host config when a run does
+        # not pass them; point the config at the test's temp dir.
+        cfg = mock.patch(
+            "lattice.config.CONFIG_FILE", str(Path(self._tmp.name) / "config.json")
+        )
+        cfg.start()
+        self.addCleanup(cfg.stop)
 
     def tearDown(self):
         self._tmp.cleanup()

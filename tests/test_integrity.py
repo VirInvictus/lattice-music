@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import time
 import unittest
@@ -46,6 +47,10 @@ _FLAC_TOTAL = 2527850
 
 def _tier(*args, **kwargs):
     return classify_decode(*args, **kwargs)[0]
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "library"
+FLAC_SRC = FIXTURES / "Aphex Twin" / "Selected Ambient Works" / "01 - Xtal.flac"
 
 
 class ClassifyDecodeTests(unittest.TestCase):
@@ -105,6 +110,105 @@ class ClassifyDecodeTests(unittest.TestCase):
         tier, reason = classify_decode(1, _FLAC_TRUNCATED, _FLAC_TOTAL)
         self.assertEqual(tier, TIER_CORRUPT)
         self.assertIn("1589248", reason)
+
+
+class CommandBuilderTests(unittest.TestCase):
+    """The scanners are exercised with mocked verdicts elsewhere, so the
+    argv each subprocess engine receives is pinned here (AGENTS.md's
+    command-builder seam). Nothing invokes flac or ffmpeg for real."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.td = Path(self._tmp.name)
+        self.flac = self.td / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_flac_verdict_invokes_libflac_test_mode(self):
+        with mock.patch.object(
+            integrity_mod, "run_proc", return_value=(0, "", "")
+        ) as rp:
+            tool, tier, _reason = integrity_mod._flac_verdict(
+                str(self.flac), use_flac=True, ffmpeg_path=None
+            )
+        self.assertEqual(rp.call_args.args[0], ["flac", "-t", "-s", str(self.flac)])
+        self.assertEqual(tool, "flac")
+        self.assertEqual(tier, TIER_OK)
+
+    def test_flac_verdict_falls_back_to_ffmpeg_without_flac(self):
+        with mock.patch.object(
+            integrity_mod, "_ffmpeg_decode_check", return_value=(0, "")
+        ) as check:
+            tool, tier, _reason = integrity_mod._flac_verdict(
+                str(self.flac), use_flac=False, ffmpeg_path="/opt/ffmpeg"
+            )
+        check.assert_called_once_with("/opt/ffmpeg", self.flac)
+        self.assertEqual(tool, "ffmpeg")
+        self.assertEqual(tier, TIER_OK)
+
+    def test_ffmpeg_decode_check_builds_demuxer_forced_argv(self):
+        # The .part-style temp names and misprobed containers are exactly
+        # what the forced demuxer exists to defeat; the argv is the contract.
+        with mock.patch.object(integrity_mod.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stderr="  \n")
+            rc, stderr = integrity_mod._ffmpeg_decode_check(
+                "/usr/bin/ffmpeg", self.flac
+            )
+        self.assertEqual(
+            run.call_args.args[0],
+            [
+                "/usr/bin/ffmpeg",
+                "-v",
+                "error",
+                "-nostats",
+                "-hide_banner",
+                "-f",
+                "flac",
+                "-i",
+                str(self.flac),
+                "-vn",
+                "-f",
+                "null",
+                "-",
+            ],
+        )
+        self.assertEqual((rc, stderr), (0, ""))
+
+    def test_ffmpeg_decode_check_skips_demuxer_for_unknown_suffix(self):
+        # The trailing "-f null -" output sink is unconditional; only the
+        # input-side demuxer is extension-driven, and an unmapped suffix
+        # must not inject one.
+        probe = self.td / "x.unusual"
+        probe.write_bytes(b"not audio")
+        with mock.patch.object(integrity_mod.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stderr="")
+            integrity_mod._ffmpeg_decode_check("ffmpeg", probe)
+        self.assertEqual(
+            run.call_args.args[0],
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostats",
+                "-hide_banner",
+                "-i",
+                str(probe),
+                "-vn",
+                "-f",
+                "null",
+                "-",
+            ],
+        )
+
+    def test_ffmpeg_decode_check_reports_invocation_failure(self):
+        with mock.patch.object(
+            integrity_mod.subprocess, "run", side_effect=OSError("no exec")
+        ):
+            rc, stderr = integrity_mod._ffmpeg_decode_check("ffmpeg", self.flac)
+        self.assertEqual(rc, -1)
+        self.assertIn("FFmpeg invocation failed", stderr)
 
 
 class Mp3HeaderInfoTests(unittest.TestCase):

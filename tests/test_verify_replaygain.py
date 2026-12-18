@@ -254,10 +254,6 @@ class RunVerifyReplayGainTests(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ConventionReaderTests(unittest.TestCase):
     """read_replaygain_values_with_convention surfaces which key family the
     gains live in: the reference the stored number was computed against."""
@@ -409,3 +405,7 @@ class R128ConventionVerifyTests(unittest.TestCase):
             self.assertIn("OK: 1", report)
             self.assertIn("1 file(s) carry R128 tags", report)
             self.assertIn("1 file(s) carry replaygain_* tags", report)
+
+
+if __name__ == "__main__":
+    unittest.main()

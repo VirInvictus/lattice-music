@@ -216,7 +216,10 @@ class RunFlac2OpusTests(unittest.TestCase):
         self.assertTrue(self.flac.exists())
         self.assertFalse((self.root / "01.opus").exists())
 
-    def test_apply_counts_skipped_stems(self):
+    def test_dry_run_counts_skipped_stems(self):
+        # The dry-run face of the pre-existing-stem skip; the run-level
+        # apply path is pinned by test_apply_commits_writes_log_and_retires_flac
+        # and test_commit_failure_cleans_temp_and_other_tracks_still_convert.
         (self.root / "01.opus").write_bytes(b"PRESERVE ME")
         with mock.patch.object(
             transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
@@ -224,6 +227,37 @@ class RunFlac2OpusTests(unittest.TestCase):
             rc = run_flac2opus(self.root, dry_run=True, quiet=True)
         self.assertEqual(rc, 0)
         self.assertEqual((self.root / "01.opus").read_bytes(), b"PRESERVE ME")
+
+    def test_apply_commits_writes_log_and_retires_flac(self):
+        # The run-level happy path: --apply --json exits 0, retires the FLAC,
+        # and still writes the timestamped log (quiet and --json applies keep
+        # the log; only stdout is suppressed).
+        duration = FLAC(self.flac).info.length
+
+        def encode(cmd, **_kwargs):
+            Path(cmd[-1]).write_bytes(b"encoded Opus")
+
+        with (
+            mock.patch.object(
+                transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+            ),
+            mock.patch.object(transcode.subprocess, "run", side_effect=encode),
+            mock.patch.object(
+                transcode,
+                "OggOpus",
+                side_effect=lambda _path: _FakeOpus(duration),
+            ),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            rc = run_flac2opus(self.root, dry_run=False, quiet=True, json_mode=True)
+        self.assertEqual(rc, 0)
+        self.assertFalse(self.flac.exists())
+        self.assertEqual(self.flac.with_suffix(".opus").read_bytes(), b"encoded Opus")
+        log = (self.root / "flac2opus.log").read_text(encoding="utf-8")
+        self.assertIn("FLAC2OPUS RUN START", log)
+        self.assertIn("converted 01.flac -> Opus", log)
+        self.assertIn("-> converted 1; 0 skipped stems; 0 error(s).", log)
+        self.assertIn('"dry_run": false', out.getvalue())
 
     def test_commit_failure_cleans_temp_and_other_tracks_still_convert(self):
         other = self.root / "02.flac"

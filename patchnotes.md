@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.8.8 (2026-12-18): Make the test suite safe to run anywhere
+
+- Write-mode tests force a non-TTY stdin and an isolated config.json, so `python -m unittest discover` cannot block on a confirmation prompt and an ambient `~/.config/lattice/config.json` can no longer steer a run. The two tests that exercise a declined prompt patch the prompt seam itself, because vir_tui's TTY confirmation is a curses reader that never touches `input()`.
+- The help tests pin plain text explicitly (`color=False`), rebuild the color environment around every assertion, and `just help-doc` pins the color env so a `FORCE_COLOR=1` shell cannot bake ANSI codes into `docs/help.md`.
+- Three mid-file `unittest.main()` calls moved to their file bottoms, so direct file runs execute every class; a deleted `docs/help.md` now fails instead of skipping.
+- New coverage: the integrity command builders' argv, a successful `run_flac2opus` apply run end to end (log included), and `just lint`/`just fmt` matching CI's `src/ scripts/ tests/` scope.
+
+Tracks #45 and #30.
+
 ## v6.8.7 (2026-12-13): Keep write failures local to each track
 
 - Save migrated ID3 metadata before stripping its APEv2 source. Preview read failures exit 1, and apply JSON counts committed migrations and skipped fields from the write pass.

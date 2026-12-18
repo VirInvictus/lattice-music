@@ -336,6 +336,8 @@ class MainApplyTests(_MainHarness):
             self._which(),
             mock.patch.object(replaygain, "scan_album") as sa,
             mock.patch.object(sys.stdin, "isatty", return_value=True),
+            # replaygain's gate is plain builtins.input (no vir_tui.confirm),
+            # so this patch holds on a real TTY too.
             mock.patch("builtins.input", return_value="n"),
         ):
             rc, out = self._run_main([self.root])

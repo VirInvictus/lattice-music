@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +39,17 @@ class _Tree(unittest.TestCase):
         album = self.root / "Art" / "Album"
         album.mkdir(parents=True)
         shutil.copy(FLAC_SRC, album / "01.flac")
+        # Non-TTY stdin (the per-stage confirm gates must not block discover
+        # on a TTY) and an isolated config.json (cli.main resolves the layout
+        # from the host config).
+        not_tty = mock.patch.object(sys.stdin, "isatty", return_value=False)
+        not_tty.start()
+        self.addCleanup(not_tty.stop)
+        cfg = mock.patch(
+            "lattice.config.CONFIG_FILE", str(Path(self._tmp.name) / "config.json")
+        )
+        cfg.start()
+        self.addCleanup(cfg.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -85,6 +97,16 @@ class IngestStripStageTests(unittest.TestCase):
         inbox = self.root / "Unfiltered" / "New" / "Album"
         inbox.mkdir(parents=True)
         shutil.copy(FLAC_SRC, inbox / "01.flac")
+        # Same isolation as _Tree: the staged strip's confirm gate and the
+        # dispatch's layout read must not reach the host terminal/config.
+        not_tty = mock.patch.object(sys.stdin, "isatty", return_value=False)
+        not_tty.start()
+        self.addCleanup(not_tty.stop)
+        cfg = mock.patch(
+            "lattice.config.CONFIG_FILE", str(Path(self._tmp.name) / "config.json")
+        )
+        cfg.start()
+        self.addCleanup(cfg.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -314,7 +336,10 @@ class IngestWiringTests(unittest.TestCase):
             shutil.copy(FLAC_SRC, album / "01.flac")
             with (
                 mock.patch.object(sys, "stdin", create=True) as fake_stdin,
-                mock.patch("builtins.input", return_value="n"),
+                # Patch the mode's confirm binding, not builtins.input: on a
+                # real TTY vir_tui.confirm is a curses prompt that never
+                # touches builtins.input, and the suite would hang.
+                mock.patch.object(ingest_mod, "confirm", return_value=False),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()),
             ):

@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,11 +50,29 @@ def _mp3_with_ape(path: Path) -> None:
     ape.save(str(path))
 
 
+def _pin_run_environment(testcase, config_dir) -> None:
+    """setUp helper for every test that reaches cli.main with a write mode:
+    stdin reads as non-TTY (so `python -m unittest discover` on an
+    interactive terminal cannot block on a vir_tui.confirm prompt) and
+    config.CONFIG_FILE points into the test's temp dir (so an ambient
+    ~/.config/lattice/config.json layout or rating_protected_roots entry
+    cannot steer the run)."""
+    not_tty = mock.patch.object(sys.stdin, "isatty", return_value=False)
+    not_tty.start()
+    testcase.addCleanup(not_tty.stop)
+    cfg = mock.patch(
+        "lattice.config.CONFIG_FILE", str(Path(config_dir) / "config.json")
+    )
+    cfg.start()
+    testcase.addCleanup(cfg.stop)
+
+
 class CleanDispatchTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "Music"
         _fragmented_tree(self.root)
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -115,6 +134,7 @@ class ApestripDispatchTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.track = self.root / "t.mp3"
         _mp3_with_ape(self.track)
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -168,6 +188,7 @@ class ReplaygainDispatchTests(unittest.TestCase):
         self.root = Path(self._tmp.name) / "Album"
         self.root.mkdir(parents=True)
         shutil.copy(MP3_SRC, self.root / "01.mp3")
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -247,6 +268,7 @@ class RetagDispatchTests(unittest.TestCase):
         self.album = Path(self._tmp.name) / "Album"
         self.album.mkdir()
         shutil.copy(FLAC_SRC, self.album / "01.flac")
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -323,6 +345,7 @@ class GenreTidyDispatchTests(unittest.TestCase):
         album = self.root / "Aphex Twin" / "Selected Ambient Works"
         album.mkdir(parents=True)
         shutil.copy(FLAC_SRC, album / "01 - Xtal.flac")
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -415,6 +438,7 @@ class GenreMapDispatchTests(unittest.TestCase):
         album = self.root / "Aphex Twin" / "Selected Ambient Works"
         album.mkdir(parents=True)
         shutil.copy(FLAC_SRC, album / "01 - Xtal.flac")
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -627,6 +651,7 @@ class ApplyJsonCommitTests(unittest.TestCase):
         album.mkdir(parents=True)
         shutil.copy(MP3_SRC, album / "01.mp3")
         shutil.copy(FLAC_SRC, album / "02.flac")
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -683,6 +708,7 @@ class FoldedScriptModeWiringTests(unittest.TestCase):
         album = self.root / "Art" / "Album"
         album.mkdir(parents=True)
         shutil.copy(FLAC_SRC, album / "01.flac")
+        _pin_run_environment(self, self._tmp.name)
 
     def tearDown(self):
         self._tmp.cleanup()

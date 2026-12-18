@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Test-suite trust | v6.8.8 (2026-12-18) | TTY-safe `unittest discover`, host-config isolation, direct-run completeness, and integrity builder argv pins (#45, #30) |
 | Per-track write resilience | v6.8.7 (2026-12-13) | Preserved APEv2 on ID3 save failure, isolated lyrics read errors, and reported conversion commit failures (#46) |
 | Cover art write safety | v6.8.6 (2026-12-13) | Confirmation before fetching, bounded HTTPS downloads, and atomic cover writes (#38) |
 | Compilation-safe cleanup | v6.8.5 (2026-12-13) | Kept compilation album artists and hidden folders, and corrected dry-run tag and file plans (#37) |

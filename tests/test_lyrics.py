@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 import urllib.error
@@ -305,6 +306,17 @@ class LyricsDispatchTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        # Non-TTY stdin (the write pass's confirm gate must not block
+        # discover on a TTY) and an isolated config.json (cli.main resolves
+        # the layout from the host config).
+        not_tty = mock.patch.object(sys.stdin, "isatty", return_value=False)
+        not_tty.start()
+        self.addCleanup(not_tty.stop)
+        cfg = mock.patch(
+            "lattice.config.CONFIG_FILE", str(self.root / "missing-config.json")
+        )
+        cfg.start()
+        self.addCleanup(cfg.stop)
         self.track = self.root / "t.mp3"
         _tagged_mp3(self.track)
 

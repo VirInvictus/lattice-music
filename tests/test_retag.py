@@ -298,10 +298,6 @@ class NoopGuardTests(unittest.TestCase):
         self.assertNotIn("would retag", out)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StripJunkTests(unittest.TestCase):
     """--strip-junk: the convert-or-drop companion to --auditJunkFrames
     (P2-2, seeded by the real finding: three MP3s carrying five obsolete
@@ -468,3 +464,7 @@ class StripJunkTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn(missing, err)
         self.assertEqual(len(err.splitlines()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

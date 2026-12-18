@@ -22,9 +22,22 @@ from lattice import cli
 from lattice import help as help_mod
 
 
+_COLOR_ENV_VARS = ("FORCE_COLOR", "NO_COLOR", "PYTHON_COLORS")
+
+
+def _color_env(**overrides):
+    """A patch.dict context over os.environ with the three color variables
+    removed first, then the caller's overrides set: ambient color env from
+    the shell running the suite cannot leak into either half of an
+    assertion."""
+    env = {k: v for k, v in os.environ.items() if k not in _COLOR_ENV_VARS}
+    env.update(overrides)
+    return mock.patch.dict(os.environ, env, clear=True)
+
+
 def _main(argv):
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
+    with _color_env(), contextlib.redirect_stdout(buf):
         rc = cli.main(argv)
     return rc, buf.getvalue()
 
@@ -93,13 +106,13 @@ class RegistryCompletenessTests(unittest.TestCase):
         category_keys = {key for key, _ in help_mod.CATEGORIES}
         for mode in help_mod.MODES:
             self.assertIn(mode.category, category_keys)
-            page = help_mod.render_mode(mode.dest)
+            page = help_mod.render_mode(mode.dest, color=False)
             self.assertIn((mode.display or mode.flag).split()[0], page)
             self.assertIn("usage:", page)
             self.assertIn("example:", page)
 
     def test_index_lists_every_category_and_every_mode(self):
-        index = help_mod.render_index()
+        index = help_mod.render_index(color=False)
         for _, heading in help_mod.CATEGORIES:
             self.assertIn(heading, index)
         for mode in help_mod.MODES:
@@ -107,10 +120,10 @@ class RegistryCompletenessTests(unittest.TestCase):
 
     def test_no_em_dashes_in_any_user_visible_help_text(self):
         for mode in help_mod.MODES:
-            page = help_mod.render_mode(mode.dest)
+            page = help_mod.render_mode(mode.dest, color=False)
             self.assertNotIn("\u2014", page)
             self.assertNotIn("\u2013", page)
-        self.assertNotIn("\u2014", help_mod.render_index())
+        self.assertNotIn("\u2014", help_mod.render_index(color=False))
 
 
 class TopicResolutionTests(unittest.TestCase):
@@ -215,25 +228,24 @@ class ColorTests(unittest.TestCase):
 
     def test_can_color_env_contract(self):
         # FORCE_COLOR wins, NO_COLOR and PYTHON_COLORS=0 suppress, and the
-        # fallback is the stream's TTY-ness.
+        # fallback is the stream's TTY-ness. Each context rebuilds os.environ
+        # without the ambient color vars, then sets exactly one, so a shell
+        # with NO_COLOR=1 or FORCE_COLOR=1 exported runs this test green.
         pipe = io.StringIO()
-        with mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}):
+        with _color_env(FORCE_COLOR="1"):
             self.assertTrue(help_mod._can_color(pipe))
-        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+        with _color_env(NO_COLOR="1"):
             self.assertFalse(help_mod._can_color(self._TTY()))
-        with mock.patch.dict(os.environ, {"PYTHON_COLORS": "0"}):
+        with _color_env(PYTHON_COLORS="0"):
             self.assertFalse(help_mod._can_color(self._TTY()))
-        self.assertFalse(help_mod._can_color(pipe))
-        self.assertTrue(help_mod._can_color(self._TTY()))
+        with _color_env():
+            self.assertFalse(help_mod._can_color(pipe))
+            self.assertTrue(help_mod._can_color(self._TTY()))
 
     def test_legend_names_the_per_mode_pages(self):
         idx = help_mod.render_index(color=False)
         self.assertIn("Every mode above has a full help page:", idx)
         self.assertIn("lattice help MODE", idx)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ProbeTruthTests(unittest.TestCase):
@@ -246,8 +258,6 @@ class ProbeTruthTests(unittest.TestCase):
         # fail at runtime with a RuleError
         stats = next(m for m in help_mod.MODES if m.dest == "stats")
         self.assertNotIn("format ==", stats.example)
-        for field in help_mod.RULE_FIELDS:
-            pass
         self.assertIn("genre ==", stats.example)
 
     def test_rule_fields_exclude_format_and_help_says_so(self):
@@ -365,3 +375,7 @@ class AuditTruthTests(unittest.TestCase):
         mode = next(m for m in help_mod.MODES if m.dest == "replaygain")
         detail = " ".join(mode.detail.split())
         self.assertIn("Requires rsgain (exit 2 without it)", detail)
+
+
+if __name__ == "__main__":
+    unittest.main()

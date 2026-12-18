@@ -125,6 +125,11 @@ class RunRerateTests(unittest.TestCase):
     apply run does."""
 
     def setUp(self):
+        # Force non-TTY stdin: the write pass's confirm gate would block
+        # `python -m unittest discover` on an interactive terminal.
+        not_tty = mock.patch.object(sys.stdin, "isatty", return_value=False)
+        not_tty.start()
+        self.addCleanup(not_tty.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = self._tmp.name
 

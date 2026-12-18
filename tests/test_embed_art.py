@@ -83,6 +83,11 @@ class EmbedArtFileTests(unittest.TestCase):
 
 class RunEmbedArtTests(unittest.TestCase):
     def setUp(self):
+        # Force non-TTY stdin: v6.8.6's confirm gate would block
+        # `python -m unittest discover` on an interactive terminal.
+        not_tty = mock.patch.object(sys.stdin, "isatty", return_value=False)
+        not_tty.start()
+        self.addCleanup(not_tty.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.album = self.root / "Art" / "Album"
