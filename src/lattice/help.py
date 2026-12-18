@@ -165,12 +165,13 @@ SHARED: dict[str, Opt] = {
         "--where EXPR",
         "Scope the run to tracks matching a playlist-rule expression (the "
         "--playlist grammar: rating, genre, artist, album, title, duration, "
-        "bitrate). On targeting modes a rule matching any track selects the "
-        "whole album. Accepted by: --library, --ai-library, --all-wings, "
-        "--ai-wings, --exportDb, --stats, --auditTags, --auditAlbums, "
-        "--auditBitrate, --auditReplayGain, --healthScore, --duplicates, "
-        "--genreTidy-build, --genreTidy-apply, --genreMap, --replayGain; "
-        "everywhere else --where is a usage error (exit 2).",
+        "bitrate, year, trackno, plus the icontains/ieq/matches helpers). On "
+        "targeting modes a rule matching any track selects the whole album. "
+        "Accepted by: --library, --ai-library, --all-wings, --ai-wings, "
+        "--exportDb, --stats, --auditTags, --auditAlbums, --auditBitrate, "
+        "--auditReplayGain, --healthScore, --duplicates, --genreTidy-build, "
+        "--genreTidy-apply, --genreMap, --replayGain, --flac2opus; everywhere "
+        "else --where is a usage error (exit 2).",
     ),
     "json": Opt(
         "json",
@@ -993,10 +994,11 @@ MODES = MODES + (
         "rescan with --replayGain. Requires ffmpeg (exit 2 without it). "
         "Write mode: dry-run by default, logged to <root>/flac2opus.log.",
         usage="lattice --flac2opus ROOT [--apply] [--bitrate KBPS] "
-        "[--workers N] [--keep-flac]",
+        "[--workers N] [--keep-flac] [--dest MIRROR] [--refresh]",
         example="lattice --flac2opus ~/Music --dry-run\n"
-        "lattice --flac2opus ~/Music --apply --bitrate 160",
-        shared=("root_one", "json", "apply", "dry_run", "quiet"),
+        "lattice --flac2opus ~/Music --apply --bitrate 160\n"
+        "lattice --flac2opus ~/Music --dest /mnt/dap/Music --apply --where 'rating >= 4'",
+        shared=("root_one", "json", "apply", "dry_run", "quiet", "where"),
         own=(
             Opt(
                 "bitrate",
@@ -1007,6 +1009,21 @@ MODES = MODES + (
                 "workers",
                 "--workers N",
                 "Parallel conversion workers (default 4).",
+            ),
+            Opt(
+                "dest",
+                "--dest MIRROR",
+                "Build a portable Opus mirror under this directory instead "
+                "of converting in place: the tree is mirrored 1:1, sources "
+                "are never removed, the album folder's cover rides along, "
+                "and existing mirror files are skipped. Must be outside the "
+                "library root.",
+            ),
+            Opt(
+                "refresh",
+                "--refresh",
+                "With --dest: re-encode a mirror file whose source FLAC is "
+                "newer (mtime comparison).",
             ),
             Opt(
                 "keep_flac",

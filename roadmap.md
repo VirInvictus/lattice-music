@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Feature proposals | v6.11.0 (2026-12-18) | Rule-grammar fields and helpers, the flac2opus mirror export, lyrics resilience layers, and validated cover sourcing with a Cover Art Archive fallback (#53, #55, #56, #54) |
 | Config, health, and resume hardening | v6.10.0 (2026-12-18) | Fail-closed rating config, atomic saves, the flag-applicability net, single-open health walks, fail-fast diff/export validation, stat-keyed resume across five formats, scoped totals, and the where-layout fallback (#48, #47, #49, #50) |
 | Shared output helpers and contracts | v6.9.0 (2026-12-18) | `utils` report sinks, stats/replaygain early-return JSON, genreMap revert json/where/refusal discipline, and the flac2opus workers/prompt/quiet fixes (#57, #39, #40, #32) |
 | Integrity, audit, and parser correctness | v6.8.10 (2026-12-18) | Headerless-LOSTSYNC verdicts, resume persistence and refusals, health/score agreement, dupe grouping, R128 album verification, junk counts, and rule/parser edges (#34, #42, #43) |

@@ -54,6 +54,29 @@ _UNARY_OPS: dict[type, Callable[[Any], Any]] = {
 }
 
 
+# Whitelisted pure helpers for the rule language (issue #53, Option A): the
+# ONLY ast.Call forms a rule may use. Each is side-effect-free and case- or
+# pattern-oriented; an invalid regex fails validate_rule up front (exit 2),
+# never per track.
+def _icontains(needle: str, haystack: str) -> bool:
+    return str(needle).casefold() in str(haystack).casefold()
+
+
+def _ieq(a: str, b: str) -> bool:
+    return str(a).casefold() == str(b).casefold()
+
+
+def _matches(pattern: str, text: str) -> bool:
+    return re.search(str(pattern), str(text)) is not None
+
+
+_SAFE_FUNCS: dict[str, Callable[..., bool]] = {
+    "icontains": _icontains,
+    "ieq": _ieq,
+    "matches": _matches,
+}
+
+
 class RuleError(Exception):
     """A rule referenced an unknown field or used an unsupported construct."""
 
@@ -87,6 +110,13 @@ def _eval_node(node: ast.AST, names: dict):
         raise RuleError(f"unknown field '{node.id}'")
     if isinstance(node, ast.Constant):
         return node.value
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name) or node.func.id not in _SAFE_FUNCS:
+            raise RuleError("only icontains, ieq, and matches may be called")
+        if node.keywords:
+            raise RuleError("helper calls take positional arguments only")
+        args = [_eval_node(a, names) for a in node.args]
+        return _SAFE_FUNCS[node.func.id](*args)
     raise RuleError(f"unsupported expression: {type(node).__name__}")
 
 
@@ -122,14 +152,24 @@ _ALLOWED_NODES = (
     ast.Load,
     ast.And,
     ast.Or,
+    ast.Call,
 )
 
 
 def _structural_error(tree: ast.AST, names: dict) -> str | None:
     """Static pass over every node: unknown fields and unsupported node
     types refuse up front, whatever branch the dummy values would take."""
+    call_funcs = {
+        node.func.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
+            if node.id in call_funcs:
+                if node.id not in _SAFE_FUNCS:
+                    return "only icontains, ieq, and matches may be called"
+                continue
             if node.id not in names:
                 return f"unknown field '{node.id}'"
             continue
@@ -141,6 +181,25 @@ def _structural_error(tree: ast.AST, names: dict) -> str | None:
         ):
             continue
         return f"unsupported expression: {type(node).__name__}"
+    return None
+
+
+def _regex_error(tree: ast.AST) -> str | None:
+    """Compile every matches() pattern at validation time: a bad regex is a
+    usage error with exit 2, not a per-track failure."""
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "matches"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            try:
+                re.compile(node.args[0].value)
+            except re.error as e:
+                return f"invalid regex {node.args[0].value!r}: {e}"
     return None
 
 
@@ -159,6 +218,8 @@ def validate_rule(rule: str) -> str | None:
         "title": "",
         "duration": 0.0,
         "bitrate": 0,
+        "year": 0,
+        "trackno": 0,
     }
     try:
         tree = ast.parse(_pythonize_rule(rule), mode="eval")
@@ -167,6 +228,9 @@ def validate_rule(rule: str) -> str | None:
     structural = _structural_error(tree, names)
     if structural is not None:
         return structural
+    regex_error = _regex_error(tree)
+    if regex_error is not None:
+        return regex_error
     try:
         _eval_node(tree, names)
     except ZeroDivisionError:
@@ -243,6 +307,8 @@ def _rule_names(t, parsed_layout: dict) -> dict:
         "title": t.title or parsed_layout.get("title", ""),
         "duration": t.duration_s or 0.0,
         "bitrate": t.bitrate_kbps or 0,
+        "year": t.year or 0,
+        "trackno": t.trackno or 0,
     }
 
 

@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.11.0 (2026-12-18): Extend the rule grammar, mirror export, lyrics resilience, and cover sourcing
+
+- The `--where`/`--playlist` rule grammar gains `year` and `trackno` fields plus three whitelisted pure helpers (`icontains`, `ieq`, `matches`); an invalid regex refuses up front with exit 2, arbitrary calls stay refused, and `==`/`in` keep their exact case-sensitive semantics.
+- `--flac2opus --dest MIRROR` builds a portable Opus mirror instead of converting in place: the tree mirrors 1:1, sources are never removed, the album cover rides along, existing mirrors are skipped (`--refresh` re-encodes on a newer source), `--where` targets matching albums, and a mirror inside the library root refuses.
+- `--lyrics` resilience: a plain-only exact hit falls back to one search for a synced entry, remasters and featured artists get one normalized-query retry, a synced candidate whose final LRC timestamp overruns the track's duration is rejected, and a numeric Retry-After header paces the retries (capped at 60 s).
+- `--embedArt --fetch` hardening: a candidate's artist/album must describe the folder before its artwork is embedded, downloads must clear the `--min-art-res` floor and the severe-aspect check, and the Cover Art Archive becomes the first source when the file carries a MusicBrainz release ID (spec.md §5 amended; iTunes remains the fallback).
+
+Tracks #53, #55, #56, and #54.
+
 ## v6.10.0 (2026-12-18): Harden config, health, and resume handling
 
 - A config.json that exists but cannot be parsed warns on every read, and the rating write passes (`--stripRatings --apply`, `--rerate --apply`) refuse with exit 2 under it: a stray comma must not silently erase `rating_protected_roots`. `save_config` commits atomically through a temp file and rename.

@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.10.0\
+**Version:** 6.11.0\
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT
@@ -159,7 +159,7 @@ test suite. Mode dispatch itself is unchanged.
 | Genre authority apply | `--genreTidy-apply` | Retag every album whose genre is not on its artist's map line to the line's first (canonical) genre, through the package's one genre-write path; write mode, dry-run by default, log `<root>/genre_tidy.log` |
 | Import ritual | `--ingest` | Sequence the import stages over one root: stripRatings (over the staging inbox only; the ritual never rating-strips the filed library), then genreMap, then apestrip, then clean --all, then the post-state health digest. Clean and health both use Genre/Artist/Album after a successful apply of genreMap. When present, the staging inbox must be a real top-level directory, and a supplied baseline must be a readable snapshot before any stage runs. A failed baseline diff makes the run fail. Dry-run by default, `--apply` runs the stages behind per-stage confirmations (auto-proceeded on a non-TTY or under `--json`); each stage keeps its own dry-run/apply contract and log, and the one summary file (`<root>/ingest_summary.txt`, `--output` to name it, `-` to stream it to stdout) points into them; sequencing only, no new write verb |
 | Genre folder map | `--genreMap` | Restructure a flat Artist/Album library into Genre/Artist/Album, moving each album folder under its dominant genre tag (depth-aware classify, live genre-vocabulary gate, `Unfiltered/` staging-inbox semantics, `--only-genre` staged rollout, `--refile-mismatched`, `--allow-new-genre`); mv-only on one filesystem, destinations never overwritten, emptied sources pruned; the package's one folder-moving mode: dry-run by default, `--apply` performs, every move appended to a manifest TSV written ahead of the rename (a pending intent row flushed and fsynced first, the completed row after; a move whose undo record cannot be made durable is refused) that `--revert` replays in reverse (a revert carries its own `--json` run summary and refuses `--where`: a recorded manifest has no tag rows for a rule to select) |
-| Cover embed | `--embedArt` | Embed each album folder's cover image into the folder's audio files that carry no embedded art (files that already have art are never touched); `--fetch` additionally queries the iTunes Search API for a `cover.jpg` in folders with no art at all, validating the download is a real JPEG/PNG and taking https URLs only (a read-only lookup, the package's second network touchpoint beside `--lyrics`); write mode, dry-run by default, log `<root>/embedart.log` |
+| Cover embed | `--embedArt` | Embed each album folder's cover image into the folder's audio files that carry no embedded art (files that already have art are never touched); `--fetch` additionally fetches a `cover.jpg` for folders with no art at all — the Cover Art Archive first when the file carries a MusicBrainz release ID, else the iTunes Search API with a candidate artist/album match — validating the download is a real JPEG/PNG at least `--min-art-res` on its short side, not severely non-square, and taking https URLs only (a read-only lookup, the package's other network touchpoints beside `--lyrics`); write mode, dry-run by default, log `<root>/embedart.log` |
 | FLAC to Opus | `--flac2opus` | Encode each FLAC to a same-stem Opus via `ffmpeg` (`--bitrate`, default 128k; `--workers` parallelizes the pool), verify the duration against the source, copy tags and cover art with mutagen (the FLAC's own `REPLAYGAIN_*` stamps are not copied), and only then atomically replace the output and delete the FLAC (`--keep-flac` keeps it); a pre-existing same-stem `.opus` is skipped outright and no failure path can delete it, a failed conversion or commit removes its temp file and keeps the FLAC. A failed source removal keeps both files and reports an error. Requires `ffmpeg` (exit 2 without it); write mode, dry-run by default, log `<root>/flac2opus.log` |
 | Rating reconcile | `--rerate` | Rewrite exactly the two POPM bytes DeaDBeeF and foobar2000 read differently (127 -> 64, 254 -> 196) so both players show the same stars; MP3/POPM only, the remap keys on the byte alone (no email filter), foobar's canonical bytes and MusicBee's are left alone, idempotent; write mode, dry-run by default, log `<root>/rerate.log` |
 
@@ -262,9 +262,17 @@ without `--output` refuses with exit 2.
   lattice, so the filesystem stays the only source of truth.
 - **Not a sync tool.** It does not interact with cloud services or devices. The
   only network traffic is read-only lookup: `--lyrics` against the open LRCLIB
-  API (it fetches lyrics for files already in the library) and `--embedArt
-  --fetch` against the iTunes Search API (it fetches a cover image for folders
-  with no art at all after confirmation). Artwork requests and redirects require HTTPS, with an 8 MiB limit per response. Downloaded and extracted covers are committed atomically. An extraction write failure exits 1.
+  API (it fetches lyrics for files already in the library), `--embedArt
+  --fetch` against the iTunes Search API, and `--embedArt --fetch` against the
+  Cover Art Archive (fetching a cover image for folders with no art at all
+  after confirmation; the Cover Art Archive is consulted first when the file
+  carries a MusicBrainz release ID tag, with iTunes as the fallback).
+  A fetched cover is accepted only after it validates: the candidate's
+  artist/album must match the folder's tags (case-insensitively), the image
+  must be a real JPEG/PNG, at least `--min-art-res` on its short side, and
+  not severely non-square. Artwork requests and redirects require HTTPS, with
+  an 8 MiB limit per response. Downloaded and extracted covers are committed
+  atomically. An extraction write failure exits 1.
 
 ## 6. Companion Scripts
 

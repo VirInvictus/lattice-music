@@ -38,6 +38,23 @@ PNG_BYTES = base64.b64decode(
 )
 
 
+def _png_bytes(w: int, h: int) -> bytes:
+    import struct as _struct
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _struct.pack(">L", 13)
+        + b"IHDR"
+        + _struct.pack(">LL", w, h)
+        + b"payload"
+    )
+
+
+# The fetch tests need an image that passes the v6.11.0 min-res validation
+# (the tiny PNG_BYTES above is a 1x1 magic-bytes probe).
+COVER_PNG = _png_bytes(600, 600)
+
+
 class LooksLikeImageTests(unittest.TestCase):
     def test_accepts_jpeg_and_png_magic(self):
         self.assertEqual(_looks_like_image(b"\xff\xd8\xff\xe0rest"), "image/jpeg")
@@ -154,10 +171,21 @@ class RunEmbedArtTests(unittest.TestCase):
 
     def test_fetch_downloads_validated_image_for_bare_folder(self):
         (self.album / "cover.jpg").unlink()
+        # The candidate must describe this folder (artist/album match):
+        # results[0] for an unrelated release is rejected since v6.11.0.
         search = json.dumps(
             {
                 "results": [
-                    {"artworkUrl100": "https://is1.example.com/cover100x100bb.jpg"}
+                    {
+                        "artistName": "Other Artist",
+                        "collectionName": "Other Album",
+                        "artworkUrl100": "https://is1.example.com/wrong100x100bb.jpg",
+                    },
+                    {
+                        "artistName": "Aphex Twin",
+                        "collectionName": "Selected Ambient Works 85-92",
+                        "artworkUrl100": "https://is1.example.com/cover100x100bb.jpg",
+                    },
                 ]
             }
         ).encode()
@@ -166,7 +194,7 @@ class RunEmbedArtTests(unittest.TestCase):
             if "itunes.apple.com/search" in url:
                 return search
             assert url.endswith("600x600bb.jpg")
-            return PNG_BYTES
+            return COVER_PNG
 
         with mock.patch.object(
             artwork,
@@ -175,13 +203,21 @@ class RunEmbedArtTests(unittest.TestCase):
         ):
             rc = run_embed_art(self.root, dry_run=False, fetch=True, quiet=True)
         self.assertEqual(rc, 0)
-        self.assertEqual((self.album / "cover.jpg").read_bytes(), PNG_BYTES)
+        self.assertEqual((self.album / "cover.jpg").read_bytes(), COVER_PNG)
         self.assertEqual(len(FLAC(str(self.flac)).pictures), 1)
 
     def test_fetch_rejects_a_non_image_download(self):
         (self.album / "cover.jpg").unlink()
         search = json.dumps(
-            {"results": [{"artworkUrl100": "https://is1.example.com/x100x100bb.jpg"}]}
+            {
+                "results": [
+                    {
+                        "artistName": "Aphex Twin",
+                        "collectionName": "Selected Ambient Works 85-92",
+                        "artworkUrl100": "https://is1.example.com/x100x100bb.jpg",
+                    }
+                ]
+            }
         ).encode()
 
         def fake_get(url):
@@ -233,9 +269,13 @@ class RunEmbedArtTests(unittest.TestCase):
         cover = self.album / "cover.jpg"
         cover.unlink()
         before = self.flac.read_bytes()
-        search = b'{"results":[{"artworkUrl100":"https://example.invalid/cover.jpg"}]}'
+        search = (
+            b'{"results":[{"artistName":"Aphex Twin",'
+            b'"collectionName":"Selected Ambient Works 85-92",'
+            b'"artworkUrl100":"https://example.invalid/cover.jpg"}]}'
+        )
         with (
-            mock.patch.object(artwork, "_http_get", side_effect=[search, PNG_BYTES]),
+            mock.patch.object(artwork, "_http_get", side_effect=[search, COVER_PNG]),
             mock.patch.object(artwork.os, "replace", side_effect=OSError("disk full")),
             contextlib.redirect_stderr(io.StringIO()) as err,
         ):
@@ -307,6 +347,134 @@ class FetchArtForDirTests(unittest.TestCase):
         f["artist"] = "Someone"
         f.save()  # no album tag
         self.assertIsNone(fetch_art_for_dir(str(self.td), str(self.flac)))
+
+
+class FetchHardeningTests(unittest.TestCase):
+    """The v6.11.0 fetch contract: candidate artist/album matching, image
+    resolution/aspect validation, and the Cover Art Archive fallback."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.album = self.root / "Art" / "Album"
+        self.album.mkdir(parents=True)
+        self.flac = self.album / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+        f = FLAC(str(self.flac))
+        f.clear_pictures()
+        f.save()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _canned(self, body: bytes):
+        return mock.patch.object(artwork, "_http_get", return_value=body)
+
+    def _png(self, w: int, h: int) -> bytes:
+        import struct as _struct
+
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _struct.pack(">L", 13)
+            + b"IHDR"
+            + _struct.pack(">LL", w, h)
+            + b"rest"
+        )
+
+    def test_mismatched_candidate_is_rejected(self):
+        body = json.dumps(
+            {
+                "results": [
+                    {
+                        "artistName": "Someone Else",
+                        "collectionName": "Not This Album",
+                        "artworkUrl100": "https://x.example/w100x100bb.jpg",
+                    }
+                ]
+            }
+        ).encode()
+        with self._canned(body):
+            self.assertIsNone(
+                artwork.fetch_art_for_dir(str(self.album), str(self.flac))
+            )
+        self.assertFalse((self.album / "cover.jpg").exists())
+
+    def test_small_cover_is_rejected_at_min_res(self):
+        body = json.dumps(
+            {
+                "results": [
+                    {
+                        "artistName": "Aphex Twin",
+                        "collectionName": "Selected Ambient Works 85-92",
+                        "artworkUrl100": "https://x.example/small100x100bb.jpg",
+                    }
+                ]
+            }
+        ).encode()
+        img = self._png(200, 200)
+        with (
+            self._canned(body),
+            mock.patch.object(artwork, "_http_get", return_value=img),
+        ):
+            self.assertIsNone(
+                artwork.fetch_art_for_dir(str(self.album), str(self.flac), min_res=500)
+            )
+        self.assertFalse((self.album / "cover.jpg").exists())
+
+    def test_severely_nonsquare_cover_is_rejected(self):
+        body = json.dumps(
+            {
+                "results": [
+                    {
+                        "artistName": "Aphex Twin",
+                        "collectionName": "Selected Ambient Works 85-92",
+                        "artworkUrl100": "https://x.example/banner100x100bb.jpg",
+                    }
+                ]
+            }
+        ).encode()
+        img = self._png(1000, 300)
+        with (
+            self._canned(body),
+            mock.patch.object(artwork, "_http_get", return_value=img),
+        ):
+            self.assertIsNone(
+                artwork.fetch_art_for_dir(str(self.album), str(self.flac))
+            )
+        self.assertFalse((self.album / "cover.jpg").exists())
+
+    def test_mbid_queries_cover_art_archive_first(self):
+        from mutagen.flac import FLAC
+
+        audio = FLAC(str(self.flac))
+        audio["musicbrainz_albumid"] = ["5e2a5b6c-1e2f-4d3a-9b8c-0d1e2f3a4b5c"]
+        audio.save()
+        caa = json.dumps(
+            {
+                "images": [
+                    {
+                        "types": ["Front"],
+                        "url": "https://coverartarchive.org/full.png",
+                        "thumbnails": {"500": "https://coverartarchive.org/500.png"},
+                    }
+                ]
+            }
+        ).encode()
+        seen: list[str] = []
+        png = COVER_PNG
+
+        def fake_get(url):
+            seen.append(url)
+            if "/release/" in url:
+                return caa
+            return png
+
+        with mock.patch.object(artwork, "_http_get", side_effect=fake_get):
+            cover = artwork.fetch_art_for_dir(str(self.album), str(self.flac))
+        self.assertIsNotNone(cover)
+        self.assertTrue(seen[0].startswith("https://coverartarchive.org/release/"))
+        self.assertFalse(any("itunes" in u for u in seen))
+        self.assertEqual((self.album / "cover.jpg").read_bytes(), png)
 
 
 if __name__ == "__main__":

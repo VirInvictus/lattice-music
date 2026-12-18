@@ -34,7 +34,7 @@ from mutagen.oggopus import OggOpus
 from vir_tui import confirm
 from vir_tui import core as ui
 
-from lattice.utils import _make_pbar, iter_audio_dirs, json_summary
+from lattice.utils import _make_pbar, count_audio_files, iter_audio_dirs, json_summary
 
 DEFAULT_BITRATE = 128
 
@@ -47,16 +47,22 @@ _DURATION_TOLERANCE_S = 0.5
 
 
 def convert_flac_to_opus(
-    flac_path: str, bitrate: int, *, keep_flac: bool = False
+    flac_path: str,
+    bitrate: int,
+    *,
+    keep_flac: bool = False,
+    out_path: str | None = None,
 ) -> tuple[bool, str | None]:
     """Convert one FLAC to a same-stem .opus and retire the source.
 
-    Returns (converted, error). converted is False (with an error string) on
-    any refusal or failure. A failed conversion keeps the FLAC and clears
-    the temporary Opus file. If source removal fails after an Opus commit,
-    both files remain. Module-level mutagen/subprocess names so the suite can stub the
+    `out_path` overrides the destination stem (the --dest mirror: the Opus
+    lands in the mirror tree and the source FLAC is never removed). Returns
+    (converted, error). converted is False (with an error string) on any
+    refusal or failure. A failed conversion keeps the FLAC and clears the
+    temporary Opus file. If source removal fails after an Opus commit, both
+    files remain. Module-level mutagen/subprocess names so the suite can stub the
     decode without ffmpeg (the integrity-modes convention)."""
-    opus_path = os.path.splitext(flac_path)[0] + ".opus"
+    opus_path = out_path or os.path.splitext(flac_path)[0] + ".opus"
     tmp_path = opus_path + ".part"
 
     # A pre-existing same-stem .opus is a multi-format duplicate the owner
@@ -131,7 +137,9 @@ def convert_flac_to_opus(
     except OSError as e:
         _remove_quiet(tmp_path)
         return False, f"could not commit Opus: {e}"
-    if not keep_flac:
+    if not keep_flac and out_path is None:
+        # A --dest mirror keeps the archival FLAC by definition, whatever
+        # keep_flac says; only the in-place face retires the source.
         try:
             os.remove(flac_path)
         except OSError as e:
@@ -157,15 +165,37 @@ def run_flac2opus(
     quiet: bool = False,
     json_mode: bool = False,
     workers: int = 4,
+    dest: str | None = None,
+    refresh: bool = False,
+    where=None,
     _title: str = "lattice flac2opus - FLAC to Opus Converter",
 ) -> int:
     """Run the FLAC -> Opus conversion over one directory tree.
 
     The package write mode behind `lattice --flac2opus`: dry-run by default,
     --apply performs (see the module docstring for the safety contract).
-    Requires ffmpeg (exit 2 without it). Returns 1 when the root is unusable,
-    the log is unopenable, or any file failed, else 0."""
-    root = str(root)
+    `dest` builds a portable Opus mirror instead of converting in place: the
+    sources are never removed (keep_flac is forced), `refresh` re-encodes
+    sources newer than their mirror copy, and `where` targets matching
+    albums album-granularly. Requires ffmpeg (exit 2 without it). Returns 1
+    when the root is unusable, the log is unopenable, or any file failed,
+    else 0."""
+    root = os.path.abspath(str(root))
+    if dest is not None:
+        return _run_mirror(
+            root,
+            dest,
+            refresh=refresh,
+            where=where,
+            dry_run=dry_run,
+            bitrate=bitrate,
+            assume_yes=assume_yes,
+            quiet=quiet,
+            json_mode=json_mode,
+            workers=workers,
+            log_path=log_path,
+            _title=_title,
+        )
     if not os.path.isdir(root):
         print(f"[!] Directory not found: {root}", file=sys.stderr)
         return 1
@@ -348,6 +378,255 @@ def run_flac2opus(
                 False,
                 {
                     "scanned": len(files),
+                    "converted": converted,
+                    "skipped_existing": skipped_existing,
+                    "errors": errors,
+                },
+            ),
+            end="",
+        )
+    if log_fh is not None:
+        log_fh.close()
+    return 1 if errors else 0
+
+
+def _run_mirror(
+    root: str,
+    dest: str,
+    *,
+    refresh: bool,
+    where,
+    dry_run: bool,
+    bitrate: int,
+    assume_yes: bool,
+    quiet: bool,
+    json_mode: bool,
+    workers: int,
+    log_path,
+    _title: str,
+) -> int:
+    """The --dest face (issue #56): mirror every FLAC under root to a
+    same-relative-path Opus under dest. Sources are never removed; existing
+    mirror files are skipped unless --refresh and the source is newer; the
+    album folder's cover image rides along when the dest folder lacks it."""
+    from lattice.config import get_layout
+    from lattice.modes.library import _scan_album_dirs
+    from lattice.utils import _find_cover_file
+
+    root_real = os.path.realpath(root)
+    dest_real = os.path.realpath(os.path.expanduser(dest))
+    if dest_real == root_real or dest_real.startswith(root_real + os.sep):
+        print(
+            "error: --dest must be outside the library root (mirroring into "
+            "the tree it reads would rescan its own output)",
+            file=sys.stderr,
+        )
+        return 2
+    if not os.path.isdir(root_real):
+        print(f"[!] Directory not found: {root}", file=sys.stderr)
+        return 1
+    if shutil.which("ffmpeg") is None:
+        print(
+            "error: ffmpeg is required for the FLAC to Opus conversion; "
+            "install it or pass it on PATH (exit 2, the --replayGain convention)",
+            file=sys.stderr,
+        )
+        return 2
+
+    if log_path is None:
+        log_path = os.path.join(root, "flac2opus.log")
+
+    if not quiet and not json_mode:
+        ui.print_header(f"{_title}{' [DRY RUN]' if dry_run else ''} [MIRROR]")
+        print(f"Source: {root_real}")
+        print(f"Mirror: {dest_real}\n")
+
+    # Album-granular --where targeting through the shared scanner (the same
+    # rule every other where-scoped write mode obeys); no rule means every
+    # FLAC under the root.
+    if where is not None:
+        pbar = _make_pbar(count_audio_files(root_real), "Reading tags", quiet)
+        album_dirs = _scan_album_dirs(root_real, get_layout(), pbar, where=where)
+        pbar.close()
+        album_paths = {ad.path for ad in album_dirs}
+        targets: list[str] = []
+        for _r, dirpath, _dirs, files in iter_audio_dirs(root_real):
+            if dirpath in album_paths:
+                targets.extend(
+                    os.path.join(dirpath, f)
+                    for f in sorted(files)
+                    if f.lower().endswith(".flac")
+                )
+    else:
+        targets = [
+            os.path.join(dirpath, f)
+            for _r, dirpath, _dirs, files in iter_audio_dirs(root_real)
+            for f in sorted(files)
+            if f.lower().endswith(".flac")
+        ]
+
+    planned: list[tuple[str, str]] = []
+    skipped_existing = 0
+    for src in targets:
+        rel = os.path.relpath(src, root_real)
+        out = os.path.join(dest_real, os.path.splitext(rel)[0] + ".opus")
+        if os.path.exists(out):
+            if refresh:
+                try:
+                    stale = os.stat(src).st_mtime > os.stat(out).st_mtime
+                except OSError:
+                    stale = False
+                if not stale:
+                    skipped_existing += 1
+                    continue
+            else:
+                skipped_existing += 1
+                continue
+        planned.append((src, out))
+
+    if not planned and not refresh:
+        if json_mode:
+            print(
+                json_summary(
+                    "flac2opus",
+                    root_real,
+                    dry_run,
+                    {
+                        "scanned": len(targets),
+                        "converted": 0,
+                        "skipped_existing": skipped_existing,
+                        "errors": 0,
+                    },
+                ),
+                end="",
+            )
+        elif not quiet:
+            print(
+                ui.success(
+                    f"Mirror is up to date ({skipped_existing} Opus file(s) "
+                    "already present). Nothing to encode."
+                )
+            )
+        return 0
+
+    if json_mode and dry_run:
+        print(
+            json_summary(
+                "flac2opus",
+                root_real,
+                True,
+                {
+                    "scanned": len(targets),
+                    "converted": len(planned),
+                    "skipped_existing": skipped_existing,
+                    "errors": 0,
+                },
+            ),
+            end="",
+        )
+        return 0
+
+    log_fh = None
+    if not dry_run:
+        try:
+            log_fh = open(log_path, "a", encoding="utf-8")
+        except OSError as e:
+            print(ui.error(f"cannot open log file {log_path}: {e}"), file=sys.stderr)
+            return 1
+
+    def log(msg: str) -> None:
+        if not quiet and not json_mode:
+            ui.tqdm.write(msg)
+        if log_fh is not None:
+            ts = datetime.now().isoformat(timespec="seconds")
+            log_fh.write(f"[{ts}] {ui.color(msg, '')}\n")
+
+    if dry_run:
+        if not quiet:
+            for src, _out in planned:
+                print(f"  {os.path.relpath(src, root_real)}")
+            print("\nDry run: no files encoded.")
+        if log_fh is not None:
+            log_fh.close()
+        return 0
+
+    if not assume_yes and not json_mode and sys.stdin.isatty():
+        try:
+            proceed = confirm(
+                f"\nEncode {len(planned)} FLAC file(s) into the mirror at "
+                f"{dest_real} (sources are kept)?",
+            )
+        except EOFError:
+            proceed = False
+        if not proceed:
+            log("Aborted by user; no files encoded.")
+            log_fh.close()
+            return 0
+
+    log(
+        f"FLAC2OPUS MIRROR RUN START: {root_real} -> {dest_real} @ {bitrate}kbps "
+        f"({len(planned)} planned, {skipped_existing} skipped)"
+    )
+    converted = 0
+    errors = 0
+    pbar = _make_pbar(len(planned), ui.info("Encoding mirror"), quiet)
+
+    def work(item: tuple[str, str]):
+        src, out = item
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        if refresh and os.path.exists(out):
+            # The mirror artifact is ours to replace on --refresh: the
+            # never-overwrite guard in convert is about pre-existing
+            # user files, not stale mirror output.
+            _remove_quiet(out)
+        ok, err = convert_flac_to_opus(src, bitrate, keep_flac=True, out_path=out)
+        return item, ok, err
+
+    covers_done: set[str] = set()
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+            futures = [ex.submit(work, item) for item in planned]
+            for fut in as_completed(futures):
+                (src, out), ok, err = fut.result()
+                rel = os.path.relpath(src, root_real)
+                if ok:
+                    converted += 1
+                    log(f"  mirrored {rel} -> {os.path.relpath(out, dest_real)}")
+                    # The album folder's cover rides along when the dest
+                    # folder lacks it (covers_done dedupes per album dir).
+                    album_dir = os.path.dirname(src)
+                    if album_dir not in covers_done:
+                        covers_done.add(album_dir)
+                        cover = _find_cover_file(album_dir)
+                        if cover:
+                            dest_cover = os.path.join(
+                                os.path.dirname(out), os.path.basename(cover)
+                            )
+                            if not os.path.exists(dest_cover):
+                                try:
+                                    shutil.copyfile(cover, dest_cover)
+                                    log(
+                                        f"  copied cover {os.path.basename(cover)}"
+                                        f" -> {os.path.relpath(os.path.dirname(out), dest_real)}"
+                                    )
+                                except OSError as e:
+                                    errors += 1
+                                    log(f"  [!] cover copy failed: {e}")
+                else:
+                    errors += 1
+                    log(f"  [!] {rel}: {err}")
+                pbar.update(1)
+    finally:
+        pbar.close()
+    log(f"-> mirrored {converted}; {skipped_existing} skipped; {errors} error(s).")
+    if json_mode:
+        print(
+            json_summary(
+                "flac2opus",
+                root_real,
+                False,
+                {
+                    "scanned": len(targets),
                     "converted": converted,
                     "skipped_existing": skipped_existing,
                     "errors": errors,

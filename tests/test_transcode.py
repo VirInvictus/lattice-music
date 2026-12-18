@@ -10,8 +10,10 @@ FLAC's own ReplayGain_* stamps are not copied onto the Opus output."""
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
+import time
 import sys
 import tempfile
 import unittest
@@ -378,6 +380,118 @@ class RunFlac2OpusTests(unittest.TestCase):
         self.assertFalse(self.flac.with_suffix(".opus").exists())
         self.assertFalse(other.exists())
         self.assertEqual(other.with_suffix(".opus").read_bytes(), b"encoded Opus")
+
+
+class MirrorModeTests(unittest.TestCase):
+    """The --dest mirror face (issue #56): a 1:1 Opus tree outside the root,
+    sources never removed, existing mirrors skipped, --refresh re-encodes on
+    a newer source, and a dest inside the root refuses."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "Music"
+        self.album = self.root / "A" / "Album"
+        self.album.mkdir(parents=True)
+        self.flac = self.album / "01.flac"
+        shutil.copy(FLAC_SRC, self.flac)
+        self.dest = Path(self._tmp.name) / "Mirror"
+        self.duration = FLAC(str(self.flac)).info.length
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _encode(self):
+        def encode(cmd, **_kwargs):
+            Path(cmd[-1]).write_bytes(b"encoded Opus")
+
+        import contextlib as _cl
+
+        @_cl.contextmanager
+        def _stack():
+            with (
+                mock.patch.object(
+                    transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+                ),
+                mock.patch.object(transcode.subprocess, "run", side_effect=encode),
+                mock.patch.object(
+                    transcode,
+                    "OggOpus",
+                    side_effect=lambda p: _FakeOpus(self.duration),
+                ),
+            ):
+                yield
+
+        return _stack()
+
+    def test_dest_inside_root_refuses(self):
+        rc = run_flac2opus(
+            self.root, dry_run=True, quiet=True, dest=str(self.root / "mirror")
+        )
+        self.assertEqual(rc, 2)
+
+    def test_mirror_builds_the_tree_and_keeps_sources(self):
+        with self._encode(), contextlib.redirect_stdout(io.StringIO()):
+            rc = run_flac2opus(
+                self.root,
+                dry_run=False,
+                quiet=True,
+                json_mode=True,
+                dest=str(self.dest),
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            (self.dest / "A" / "Album" / "01.opus").read_bytes(), b"encoded Opus"
+        )
+        # The archival source is never removed, whatever keep_flac says.
+        self.assertTrue(self.flac.exists())
+
+    def test_rerun_skips_and_refresh_reencodes(self):
+        with self._encode(), contextlib.redirect_stdout(io.StringIO()):
+            run_flac2opus(self.root, dry_run=False, quiet=True, dest=str(self.dest))
+        out = self.dest / "A" / "Album" / "01.opus"
+        out.write_bytes(b"OLD MIRROR")
+        # Without --refresh the existing mirror wins.
+        with (
+            mock.patch.object(
+                transcode.shutil, "which", return_value="/usr/bin/ffmpeg"
+            ),
+            mock.patch.object(transcode.subprocess, "run") as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            rc = run_flac2opus(
+                self.root, dry_run=False, quiet=True, dest=str(self.dest)
+            )
+        self.assertEqual(rc, 0)
+        run.assert_not_called()
+        self.assertEqual(out.read_bytes(), b"OLD MIRROR")
+        # With --refresh and a newer source, the mirror is re-encoded.
+        time.sleep(0.02)
+        self.flac.write_bytes(FLAC_SRC.read_bytes())
+        os.utime(self.flac, (time.time() + 5, time.time() + 5))
+        with self._encode(), contextlib.redirect_stdout(io.StringIO()):
+            rc = run_flac2opus(
+                self.root,
+                dry_run=False,
+                quiet=True,
+                dest=str(self.dest),
+                refresh=True,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.read_bytes(), b"encoded Opus")
+
+    def test_where_targets_albums_granularly(self):
+        from lattice.modes.playlists import compile_where
+
+        with self._encode(), contextlib.redirect_stdout(io.StringIO()):
+            rc = run_flac2opus(
+                self.root,
+                dry_run=False,
+                quiet=True,
+                dest=str(self.dest),
+                where=compile_where("artist == 'Nobody'"),
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(list(self.dest.rglob("*.opus")), [])
 
 
 if __name__ == "__main__":

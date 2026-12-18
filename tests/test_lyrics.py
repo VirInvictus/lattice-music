@@ -449,5 +449,58 @@ class LyricsQuietAndPacingTests(unittest.TestCase):
             self.assertEqual(sleeps, [0.5])
 
 
+class LyricsResilienceTests(unittest.TestCase):
+    """The v6.11.0 resilience: a plain-only exact hit falls back to search,
+    a normalized query retry covers remasters and featured artists, a
+    mis-timed synced candidate is rejected, and a numeric Retry-After
+    header paces the retries."""
+
+    def test_final_timestamp_rejects_an_overtimed_candidate(self):
+        from lattice.modes.lyrics import _final_timestamp, _pick_search
+
+        long_lrc = "[00:01.0] a\n[09:59.0] b"
+        good_lrc = "[00:01.0] a\n[02:59.0] b"
+        results = [
+            {"syncedLyrics": long_lrc, "duration": 599},
+            {"syncedLyrics": good_lrc, "duration": 179},
+        ]
+        picked = _pick_search(results, 180.0, "A", "T")
+        self.assertEqual(picked["syncedLyrics"], good_lrc)
+        self.assertEqual(_final_timestamp(good_lrc), 179.0)
+
+    def test_normalized_query_strips_brackets_and_feat(self):
+        from lattice.modes.lyrics import _normalized_query
+
+        self.assertEqual(
+            _normalized_query("Artist A feat. Artist B", "Song (2011 Remaster)"),
+            ("Artist A", "Song"),
+        )
+        self.assertEqual(_normalized_query("A / B", "Song [Live]"), ("A", "Song"))
+
+    def test_retry_after_header_is_honored(self):
+
+        from lattice.modes import lyrics
+
+        waits: list[float] = []
+
+        def fake_sleep(s):
+            waits.append(s)
+
+        err = urllib.error.HTTPError(
+            "url", 429, "slow down", {"Retry-After": "7"}, io.BytesIO(b"")
+        )
+        with (
+            mock.patch.object(
+                lyrics.urllib.request,
+                "urlopen",
+                side_effect=err,
+            ),
+            mock.patch.object(lyrics.time, "sleep", side_effect=fake_sleep),
+        ):
+            with self.assertRaises(urllib.error.HTTPError):
+                lyrics._fetch_json("https://example.invalid/api")
+        self.assertEqual(waits, [7.0, 7.0])
+
+
 if __name__ == "__main__":
     unittest.main()

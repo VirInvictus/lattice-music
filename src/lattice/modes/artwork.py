@@ -647,14 +647,107 @@ def _embed_user_agent() -> str:
     return VERSION
 
 
-_ITUNES_SEARCH = "https://itunes.apple.com/search?term={term}&entity=album&limit=1"
+_ITUNES_SEARCH = "https://itunes.apple.com/search?term={term}&entity=album&limit=5"
+_CAA_RELEASE = "https://coverartarchive.org/release/{mbid}"
+_MBID_KEYS = ("musicbrainz_albumid", "MusicBrainz Album Id")
 
 
-def fetch_art_for_dir(dirpath: str, first_audio: str) -> str | None:
-    """Fetch a cover for one bare album folder from the iTunes Search API
-    (artist + album tags of the folder's first audio file) and write it as
-    cover.jpg. Returns the cover path on success or None for a lookup miss,
-    invalid response, or download error. A local write error propagates."""
+def _mbid_for(first_audio: str) -> str | None:
+    """The MusicBrainz release ID carried by the file's raw container tags,
+    across the Vorbis / TXXX / MP4-freeform key spellings, or None. A UUID is
+    the only shape the Cover Art Archive accepts."""
+    from lattice.tags import HAVE_MUTAGEN_BASE, MutagenFile
+
+    if not HAVE_MUTAGEN_BASE:
+        return None
+    try:
+        audio = MutagenFile(first_audio)
+    except Exception:
+        return None
+    tags = getattr(audio, "tags", None)
+    if tags is None:
+        return None
+    candidates: list[str] = []
+
+    def _add(value) -> None:
+        if isinstance(value, bytes):
+            value = value.decode("utf-8", "replace")
+        candidates.append(str(value))
+
+    keys = getattr(tags, "keys", None)
+    if callable(keys):
+        try:
+            for key in tags.keys():
+                low = str(key).lower()
+                if low in _MBID_KEYS or low.endswith("musicbrainz_albumid"):
+                    values = tags.get(key) or []
+                    for v in values if isinstance(values, list) else [values]:
+                        _add(v)
+        except Exception:
+            pass
+    getall = getattr(tags, "getall", None)
+    if callable(getall):
+        try:
+            for frame in tags.getall("TXXX"):
+                desc = (getattr(frame, "desc", "") or "").lower()
+                if desc in _MBID_KEYS:
+                    for t in getattr(frame, "text", []):
+                        _add(t)
+        except Exception:
+            pass
+    for c in candidates:
+        c = c.strip()
+        if len(c) == 36 and c.count("-") == 4:
+            return c
+    return None
+
+
+def _candidate_matches(result: dict, artist: str, album: str) -> bool:
+    """The iTunes candidate's artist/album must describe THIS folder: a
+    results[0] for a different release used to be embedded verbatim."""
+    got_artist = (result.get("artistName") or "").casefold()
+    got_album = (result.get("collectionName") or "").casefold()
+    if album and album.casefold() not in got_album:
+        return False
+    if artist:
+        artist_fold = artist.casefold()
+        primary = artist_fold.split("/")[0].strip()
+        if primary and primary not in got_artist:
+            return False
+    return True
+
+
+def _image_accepted(img: bytes, min_res: int) -> str | None:
+    """MIME type when the image passes validation: a real JPEG/PNG, at least
+    min_res on its short side, and not severely non-square (a 600x200 banner
+    is not album art). Returns None to reject."""
+    mime = _looks_like_image(img)
+    if mime is None:
+        return None
+    try:
+        size = _get_image_size(img)
+    except Exception:
+        return None
+    if size is None:
+        return mime  # an unparseable header: trust the magic bytes as before
+    w, h = size
+    if min(w, h) < min_res:
+        return None
+    if min(w, h) * 2 < max(w, h):
+        return None
+    return mime
+
+
+def fetch_art_for_dir(
+    dirpath: str, first_audio: str, *, min_res: int = 500
+) -> str | None:
+    """Fetch a cover for one bare album folder: the Cover Art Archive first
+    when the file carries a MusicBrainz release ID (the front type-3 image),
+    else the iTunes Search API with a candidate artist/album match. The
+    download must validate (real JPEG/PNG, >= min_res on the short side, not
+    severely non-square) before it is written as cover.jpg. Returns the cover
+    path on success or None for a lookup miss, mismatch, invalid response, or
+    download error. A local write error propagates."""
     try:
         tags = get_all_tags(first_audio)
     except Exception:
@@ -662,17 +755,43 @@ def fetch_art_for_dir(dirpath: str, first_audio: str) -> str | None:
     if not tags or not tags.artist or not tags.album:
         return None
 
-    term = urllib.parse.quote(f"{tags.artist} {tags.album}")
-    try:
-        data = json.loads(_http_get(_ITUNES_SEARCH.format(term=term)).decode())
-        results = data.get("results", [])
-        art_url = results[0].get("artworkUrl100") if results else None
-        if not art_url:
+    img: bytes | None = None
+    mbid = _mbid_for(first_audio)
+    if mbid:
+        try:
+            doc = json.loads(_http_get(_CAA_RELEASE.format(mbid=mbid)).decode())
+            images = doc.get("images", [])
+            front = next(
+                (im for im in images if "front" in (im.get("types") or [])),
+                None,
+            ) or (images[0] if images else None)
+            if front:
+                url = front.get("thumbnails", {}).get("500") or front.get("url")
+                if url:
+                    img = _http_get(url)
+        except Exception:
+            img = None
+
+    if img is None:
+        term = urllib.parse.quote(f"{tags.artist} {tags.album}")
+        try:
+            data = json.loads(_http_get(_ITUNES_SEARCH.format(term=term)).decode())
+            results = data.get("results", [])
+            art_url = next(
+                (
+                    r.get("artworkUrl100")
+                    for r in results
+                    if _candidate_matches(r, tags.artist, tags.album)
+                ),
+                None,
+            )
+            if not art_url:
+                return None
+            img = _http_get(art_url.replace("100x100bb", "600x600bb"))
+        except Exception:
             return None
-        img = _http_get(art_url.replace("100x100bb", "600x600bb"))
-    except Exception:
-        return None
-    mime = _looks_like_image(img)
+
+    mime = _image_accepted(img, min_res)
     if mime is None:
         return None
     out_path = os.path.join(dirpath, "cover.jpg")

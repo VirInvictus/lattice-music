@@ -85,6 +85,7 @@ _WHERE_MODES = frozenset(
         "genre_tidy_apply",
         "genre_map",
         "replaygain",
+        "flac2opus",
     }
 )
 
@@ -221,6 +222,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fetch", action="store_true")
     p.add_argument("--bitrate", type=int, default=128, metavar="KBPS")
     p.add_argument("--keep-flac", dest="keep_flac", action="store_true")
+    p.add_argument("--dest", default=None, metavar="DIR")
+    p.add_argument("--refresh", action="store_true")
     p.add_argument("--prefer", choices=["flac", "ffmpeg"], default="flac")
     p.add_argument("--quiet", action="store_true")
     p.add_argument("--json", action="store_true")
@@ -920,6 +923,9 @@ def _dispatch(argv: list[str] | None = None) -> int:
                     bitrate=args.bitrate,
                     keep_flac=args.keep_flac,
                     workers=args.workers,
+                    dest=args.dest,
+                    refresh=args.refresh,
+                    where=where,
                     quiet=args.quiet,
                     json_mode=args.json,
                 )

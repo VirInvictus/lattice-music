@@ -14,7 +14,7 @@ from lattice.modes.playlists import (
 
 # Only the fields _evaluate_rule reads.
 FakeTag = namedtuple(
-    "FakeTag", "rating genre artist album title duration_s bitrate_kbps"
+    "FakeTag", "rating genre artist album title duration_s bitrate_kbps year trackno"
 )
 
 
@@ -27,6 +27,8 @@ def tag(**kw):
         "title": None,
         "duration_s": None,
         "bitrate_kbps": None,
+        "year": None,
+        "trackno": None,
     }
     base.update(kw)
     return FakeTag(**base)
@@ -269,6 +271,59 @@ class ValidateStructureTests(unittest.TestCase):
         # literal is not rewritten to `and`.
         self.assertIn("AND", _pythonize_rule(rule))
         self.assertIsNone(validate_rule(rule))
+
+
+class RuleGrammarExtensionTests(unittest.TestCase):
+    """The v6.11.0 grammar: year and trackno fields plus the three
+    whitelisted helpers; bad regexes fail up front, and == / in keep their
+    exact case-sensitive semantics."""
+
+    def _pred(self, rule):
+        from lattice.modes.playlists import compile_where
+
+        return compile_where(rule)
+
+    def test_year_and_trackno_fields(self):
+        from lattice.tags import TagBundle
+
+        pred = self._pred("year >= 2020 and trackno == 1")
+        self.assertTrue(pred(TagBundle(year=2021, trackno=1)))
+        self.assertFalse(pred(TagBundle(year=2021, trackno=2)))
+        self.assertFalse(pred(TagBundle(year=1999, trackno=1)))
+
+    def test_helpers(self):
+        from lattice.tags import TagBundle
+
+        self.assertTrue(
+            self._pred("icontains('jazz', genre)")(TagBundle(genre="Jazz Vocal"))
+        )
+        self.assertTrue(self._pred("ieq(genre, 'JAZZ')")(TagBundle(genre="jazz")))
+        self.assertFalse(
+            self._pred("ieq(genre, 'JAZZ')")(TagBundle(genre="jazz fusion"))
+        )
+        self.assertTrue(
+            self._pred("matches('^Live', title)")(TagBundle(title="Live at the Fix"))
+        )
+
+    def test_exact_compare_stays_case_sensitive(self):
+        from lattice.tags import TagBundle
+
+        self.assertFalse(self._pred("genre == 'jazz'")(TagBundle(genre="Jazz")))
+
+    def test_invalid_regex_refuses_up_front(self):
+        from lattice.modes.playlists import RuleError, compile_where, validate_rule
+
+        self.assertIn("invalid regex", validate_rule("matches('(', title)"))
+        with self.assertRaises(RuleError):
+            compile_where("matches('(', title)")
+
+    def test_arbitrary_calls_still_refuse(self):
+        self.assertIsNotNone(validate_rule("eval('1+1')"))
+        self.assertIsNotNone(validate_rule("title.upper() == 'X'"))
+
+    def test_helper_in_wrong_branch_still_refused(self):
+        # The structural pass walks every node, not just the evaluated branch.
+        self.assertIsNotNone(validate_rule("duration > 0 and bogus_field == 1"))
 
 
 class WhereLayoutFallbackTests(unittest.TestCase):

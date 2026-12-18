@@ -32,6 +32,7 @@ import datetime
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -82,7 +83,9 @@ def _fetch_json(url: str):
     in the test suite."""
     last: Exception = RuntimeError("unreachable")
     for attempt in range(3):
-        req = urllib.request.Request(url, headers={"User-Agent": _UA})
+        req = urllib.request.Request(
+            url, headers={"User-Agent": _UA, "Accept": "application/json"}
+        )
         try:
             with urllib.request.urlopen(req, timeout=_TIMEOUT_S) as resp:
                 return json.loads(resp.read().decode("utf-8"))
@@ -90,10 +93,19 @@ def _fetch_json(url: str):
             if e.code == 404 or e.code not in (429, 500, 502, 503, 504):
                 raise
             last = e
+            # A numeric Retry-After is the server's own pacing signal: honor
+            # it (capped) instead of the fixed backoff, so a 429 under batch
+            # load waits what LRCLIB actually asked for.
+            retry_after = e.headers.get("Retry-After") if e.headers else None
+            try:
+                wait = min(float(retry_after), 60.0)
+            except TypeError, ValueError:
+                wait = None
         except (urllib.error.URLError, http.client.HTTPException) as e:
             last = e
+            wait = None
         if attempt < 2:
-            time.sleep(1.5 * (attempt + 1))
+            time.sleep(wait if wait is not None else 1.5 * (attempt + 1))
     raise last
 
 
@@ -124,11 +136,52 @@ def _lrclib_search(artist, title, fetch):
     return results if isinstance(results, list) else []
 
 
+_LRC_STAMP = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
+_BRACKET_TAIL = re.compile(r"\s*[(\[].*?[)\]]\s*$")
+
+
+def _normalized_query(artist: str, title: str) -> tuple[str, str]:
+    """One normalization pass for the fallback search: the primary artist
+    (before '/' and the feat. separator) and the title with a trailing
+    bracketed suffix stripped ("Song (2011 Remaster)" -> "Song")."""
+    clean_artist = artist.split("/")[0].strip()
+    feat = re.split(r"\s+feat\.?\s+", clean_artist, flags=re.IGNORECASE)
+    if len(feat) > 1:
+        clean_artist = feat[0].strip()
+    clean_title = title
+    while True:
+        stripped = _BRACKET_TAIL.sub("", clean_title)
+        if stripped == clean_title or not stripped.strip():
+            break
+        clean_title = stripped.strip()
+    return clean_artist, clean_title
+
+
+def _final_timestamp(synced: str) -> float:
+    """The last [mm:ss] timestamp in an LRC payload, or 0.0 when none parses."""
+    stamps = [int(m) * 60 + float(s) for m, s in _LRC_STAMP.findall(synced or "")]
+    return stamps[-1] if stamps else 0.0
+
+
 def _pick_search(results, duration_s, artist, title):
     """Best search hit carrying synced lyrics: closest duration inside the
     tolerance window first, then an exact case-insensitive artist+title
     match, else the first candidate (LRCLIB's ordering is deterministic)."""
     candidates = [r for r in results if (r.get("syncedLyrics") or "").strip()]
+    if duration_s:
+        # A synced candidate whose final LRC timestamp runs past the track's
+        # own duration (plus tolerance) is mis-timed for this file: the
+        # sidecar would carry a timer that outlives the song.
+        timed = [
+            r
+            for r in candidates
+            if _final_timestamp(r.get("syncedLyrics"))
+            <= duration_s + _DURATION_TOLERANCE_S
+        ]
+        if timed:
+            candidates = timed
+        # Every candidate mis-timed: fall through with the full list rather
+        # than reporting a miss for a tag-duration rounding edge.
     if not candidates:
         return None
     if duration_s:
@@ -166,6 +219,24 @@ def _lookup_one(path: str, fetch) -> TrackResult:
         if rec is None:
             results = _lrclib_search(tags.artist, tags.title, fetch)
             rec = _pick_search(results, tags.duration_s, tags.artist, tags.title)
+        elif not (rec.get("syncedLyrics") or "").strip() and not rec.get(
+            "instrumental"
+        ):
+            # The exact hit is plain-only, but a synced entry for the same
+            # song may exist under a different album/duration: one search
+            # before giving up to plain (issue #55).
+            results = _lrclib_search(tags.artist, tags.title, fetch)
+            synced = _pick_search(results, tags.duration_s, tags.artist, tags.title)
+            if synced is not None:
+                rec = synced
+        if rec is None:
+            # The raw artist/title missed: remasters ("Song (2011 Remaster)")
+            # and featured artists ("A feat. B") rarely match LRCLIB's
+            # indexing; one normalized search before conceding (issue #55).
+            clean_artist, clean_title = _normalized_query(tags.artist, tags.title)
+            if (clean_artist, clean_title) != (tags.artist, tags.title):
+                results = _lrclib_search(clean_artist, clean_title, fetch)
+                rec = _pick_search(results, tags.duration_s, clean_artist, clean_title)
     except urllib.error.URLError as e:
         # HTTPError is a URLError subclass; 404s were already handled as
         # no-match inside the exact lookup, so this is a network-level fail.
