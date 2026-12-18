@@ -61,7 +61,7 @@ def main() -> int:
     print(
         "[deprecated] scripts/genre_foldermap.py is deprecated since lattice "
         "6.7.0; use `lattice --genreMap` instead. The scripts/ directory "
-        "retires in 6.8.0.",
+        "retires once aliases and cron are migrated (no named version).",
         file=sys.stderr,
     )
     return _import_lattice().main()

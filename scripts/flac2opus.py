@@ -4,7 +4,8 @@
 DEPRECATED since lattice-music 6.7.0: the implementation lives in the package
 as `lattice --flac2opus` (dry-run by default there; this launcher keeps the
 script's apply-by-default so aliases and cron don't change). The scripts/
-directory retires in 6.8.0; migrate to `lattice --flac2opus [ROOT] --apply`.
+directory retires once the aliases and cron that hit the launchers are
+migrated (no named version); use `lattice --flac2opus [ROOT] --apply`.
 
 The tool's behavior is unchanged, including the 6.6.2 hardening: a
 pre-existing same-stem .opus is never overwritten or deleted, every
@@ -70,7 +71,8 @@ def main() -> int:
     print(
         "[deprecated] scripts/flac2opus.py is deprecated since lattice 6.7.0; "
         "use `lattice --flac2opus` instead (dry-run by default there, --apply "
-        "to convert). The scripts/ directory retires in 6.8.0.",
+        "to convert). The scripts/ directory retires once aliases and cron "
+        "are migrated (no named version).",
         file=sys.stderr,
     )
 

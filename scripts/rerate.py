@@ -4,7 +4,8 @@
 DEPRECATED since lattice-music 6.7.0: the implementation lives in the package
 as `lattice --rerate` (dry-run by default there; this launcher keeps the
 script's apply-by-default so aliases and cron don't change). The scripts/
-directory retires in 6.8.0; migrate to `lattice --rerate [ROOT] --apply`.
+directory retires once the aliases and cron that hit the launchers are
+migrated (no named version); use `lattice --rerate [ROOT] --apply`.
 
 The tool's behavior is unchanged: the fixed, measured REMAP (127 -> 64,
 254 -> 196, the bytes both players read identically) is MP3/POPM-only,
@@ -60,7 +61,8 @@ def main() -> int:
     print(
         "[deprecated] scripts/rerate.py is deprecated since lattice 6.7.0; "
         "use `lattice --rerate` instead (dry-run by default there, --apply "
-        "to rewrite). The scripts/ directory retires in 6.8.0.",
+        "to rewrite). The scripts/ directory retires once aliases and cron "
+        "are migrated (no named version).",
         file=sys.stderr,
     )
 

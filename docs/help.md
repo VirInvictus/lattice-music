@@ -72,7 +72,8 @@ OPTIONS
   --version            Show the version.
   --root DIR           Library root; repeatable (default: config or current
                        dir).
-  --output PATH        Report path; each mode's default is in its help page.
+  --output PATH        Report path; omit it (or pass '-') to print to the
+                       terminal.
   --where EXPR         Scope to tracks matching a playlist rule (tag-reading
                        modes).
   --layout PATTERN     Path pattern (default: {artist}/{album}).

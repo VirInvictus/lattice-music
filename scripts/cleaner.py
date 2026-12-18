@@ -50,7 +50,8 @@ def main() -> int:
     print(
         "[deprecated] scripts/cleaner.py is deprecated since lattice 6.7.0; "
         "use `lattice --clean` instead (dry-run by default there, --apply to "
-        "write). The scripts/ directory retires in 6.8.0.",
+        "write). The scripts/ directory retires once aliases and cron are "
+        "migrated (no named version).",
         file=sys.stderr,
     )
     return _import_lattice().main()

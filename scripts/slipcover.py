@@ -4,7 +4,8 @@
 DEPRECATED since lattice-music 6.7.0: the implementation lives in the package
 as `lattice --embedArt` (dry-run by default there; this launcher keeps the
 script's apply-by-default so aliases and cron don't change). The scripts/
-directory retires in 6.8.0; migrate to `lattice --embedArt [ROOT] --apply`.
+directory retires once the aliases and cron that hit the launchers are
+migrated (no named version); use `lattice --embedArt [ROOT] --apply`.
 
 The tool's behavior is unchanged: folders with a cover image get it embedded
 into the audio files that lack embedded art; --fetch queries the iTunes
@@ -73,7 +74,8 @@ def main() -> int:
     print(
         "[deprecated] scripts/slipcover.py is deprecated since lattice 6.7.0; "
         "use `lattice --embedArt` instead (dry-run by default there, --apply "
-        "to write). The scripts/ directory retires in 6.8.0.",
+        "to write). The scripts/ directory retires once aliases and cron are "
+        "migrated (no named version).",
         file=sys.stderr,
     )
 

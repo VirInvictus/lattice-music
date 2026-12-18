@@ -11,11 +11,11 @@ When the user imports new albums (typically into a staging folder like `/mnt/Sha
 ## The Standard Circuit
 
 Run these commands in order on the target directory (e.g., `/mnt/SharedData/Music/Unfiltered`).
-*Note: most of the circuit is the packaged write modes (dry-run unless `--apply`); pass `--apply` for real. The two remaining hand-run scripts take `-y`/`--yes` to bypass prompts.*
+*Note: the whole circuit is the packaged write modes (dry-run unless `--apply`); pass `--apply` for real.*
 
 1. **Transcode Lossless to Opus**
    Convert any FLAC files to Opus to save space while preserving metadata and quality.
-   `./scripts/flac2opus.py /mnt/SharedData/Music/Unfiltered -y`
+   `lattice --flac2opus /mnt/SharedData/Music/Unfiltered --apply`
 
 2. **Strip stray APEv2 Tags**
    Remove hidden or malformed APEv2 tags from MP3s that can cause metadata conflicts.
@@ -27,8 +27,8 @@ Run these commands in order on the target directory (e.g., `/mnt/SharedData/Musi
    `lattice --clean /mnt/SharedData/Music/Unfiltered --all --apply`
 
 4. **Fetch and Embed Cover Art**
-   Download missing covers from the iTunes API and embed folder art directly into the audio files.
-   `./scripts/slipcover.py /mnt/SharedData/Music/Unfiltered --fetch -y`
+   Download missing covers from the Cover Art Archive / iTunes API and embed folder art directly into the audio files.
+   `lattice --embedArt /mnt/SharedData/Music/Unfiltered --fetch --apply`
 
 5. **Apply ReplayGain**
    Calculate and write ReplayGain 2.0 volume normalization tags using `rsgain`.

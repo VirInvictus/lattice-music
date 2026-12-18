@@ -13,15 +13,23 @@ public issue. You should hear back within a week.
 
 ## Scope notes
 
-- lattice-music is a local, offline tool: it reads the audio files you point
-  it at and writes reports next to your cwd (or into the library only via the
-  explicit `--clean`/`--apestrip` write modes, which are dry-run by default).
-- The integrity modes shell out to `flac`/`ffmpeg` binaries found on `PATH`
-  (or an explicit `--ffmpeg` path). The companion scripts in `scripts/` shell
-  out to `ffmpeg`/`rsgain` the same way and, unlike the package, modify files
-  in place.
+- lattice-music is a local tool: it reads the audio files you point it at.
+  Reports print to stdout by default (since v6.5.0); `--output PATH` is what
+  turns a report into a file. It modifies tags, audio, or folder layout only
+  through the explicit write modes `--clean`, `--apestrip`, `--stripRatings`,
+  `--embedArt`, `--flac2opus`, `--rerate`, `--lyrics`, `--replayGain`,
+  `--retag`, `--genreTidy-apply`, and `--genreMap` (dry-run by default,
+  `--apply` writes, always logged; `--ingest` sequences four of them), plus
+  `--extractArt`, which writes `cover.jpg` files beside the audio by
+  default.
+- The integrity and ReplayGain modes shell out to `flac`, `ffmpeg`, and
+  `rsgain` binaries found on `PATH` (or an explicit `--ffmpeg` path). The
+  companion scripts in `scripts/` are deprecated thin launchers over the
+  same package write modes, with apply-by-default contracts.
 - Smart-playlist rules are evaluated by a whitelisted AST walker, never by
   `eval`; attribute access, calls, and subscripts in a rule are rejected.
-- No network access, no telemetry, no auto-updates anywhere in the package.
-  (The `slipcover.py` companion queries the iTunes API for missing covers,
-  but that is opt-in via `--fetch` and lives outside the package.)
+- No telemetry and no auto-updates. The only network access is two
+  read-only lookups, both opt-in parts of write modes: `--lyrics` against
+  the open LRCLIB API, and `--embedArt --fetch` against the Cover Art
+  Archive and the iTunes Search API (spec.md §5 carries the amended
+  wording).

@@ -12,9 +12,11 @@
 lattice-music is a CLI toolkit for music collectors who manage their own libraries
 outside of any player's database. It reads tags directly via mutagen, and is
 player-agnostic by design. Every operation works from the filesystem and
-embedded metadata, not from a proprietary database or cloud service. The one
-sanctioned external lookup is `--lyrics`, which queries the open LRCLIB API
-(unauthenticated, GET-only) for lyrics to files already in the library.
+embedded metadata, not from a proprietary database or cloud service. The
+sanctioned external lookups are read-only: `--lyrics` queries the open
+LRCLIB API (unauthenticated, GET-only) for lyrics to files already in the
+library, and `--embedArt --fetch` queries the Cover Art Archive and the
+iTunes Search API for covers (see §5).
 
 Design philosophy: **one toolkit, every library maintenance task.** The standard collector
 layout (`~/Music/ARTIST/ALBUM/01 - Track.flac`) is the default assumption. It is
@@ -31,10 +33,14 @@ uses to recover artist/album/genre from a path, so a genre-first tree
 The codebase is structured as a proper Python package (`src/lattice/`) managed by `pyproject.toml` (via Hatch). It is split by logical layers:
 - `cli.py`: Command routing and argparse definitions.
 - `tui.py`: Full-screen interactive curses interface.
+- `help.py`: The two-level help registry (the categorized `--help` mode
+  index and the per-mode `lattice help MODE` pages, all rendered from one
+  source); `cli.py` intercepts the help paths before argparse.
 - `tags.py`: Extraction logic (`TagBundle`) over mutagen.
 - `norm.py`: Pure name and tag normalization rules (quote/dash folding, CP1252 mojibake repair, tag deduplication); zero I/O, shared by the write modes.
 - `utils.py`: Shared utilities (progress bars, terminal formatting).
 - `config.py`: Default constants, the default path-extraction `layout`, the tag-read worker count (`tag_workers`), and persistent library root configuration (`~/.config/lattice/config.json`).
+- `vfs.py`: The shared dry-run virtual filesystem the moving write modes plan against.
 - `modes/`: The individual operation features (e.g., `library.py`, `integrity.py`, `artwork.py`, `clean.py`, `apestrip.py`).
 
 ### 2.2 Tag Reading
@@ -107,7 +113,7 @@ supplies default roots; the first-run prompt persists only the single
 
 The help surface is two-level: `lattice --help` prints a categorized mode
 index (the same grouping the TUI menu uses), and `lattice help MODE` (or
-`MODE --help`) prints a full page for one mode with its own options, the
+`--MODE --help`) prints a full page for one mode with its own options, the
 shared options that apply to it, and a worked example; an unknown topic
 exits 2. Both render from one registry (`lattice/help.py`) whose option
 applicability is pinned against the parser and the mode-support sets by the
@@ -159,7 +165,7 @@ test suite. Mode dispatch itself is unchanged.
 | Genre authority apply | `--genreTidy-apply` | Retag every album whose genre is not on its artist's map line to the line's first (canonical) genre, through the package's one genre-write path; write mode, dry-run by default, log `<root>/genre_tidy.log` |
 | Import ritual | `--ingest` | Sequence the import stages over one root: stripRatings (over the staging inbox only; the ritual never rating-strips the filed library), then genreMap, then apestrip, then clean --all, then the post-state health digest. Clean and health both use Genre/Artist/Album after a successful apply of genreMap. When present, the staging inbox must be a real top-level directory, and a supplied baseline must be a readable snapshot before any stage runs. A failed baseline diff makes the run fail. Dry-run by default, `--apply` runs the stages behind per-stage confirmations (auto-proceeded on a non-TTY or under `--json`); each stage keeps its own dry-run/apply contract and log, and the one summary file (`<root>/ingest_summary.txt`, `--output` to name it, `-` to stream it to stdout) points into them; sequencing only, no new write verb |
 | Genre folder map | `--genreMap` | Restructure a flat Artist/Album library into Genre/Artist/Album, moving each album folder under its dominant genre tag (depth-aware classify, live genre-vocabulary gate, `Unfiltered/` staging-inbox semantics, `--only-genre` staged rollout, `--refile-mismatched`, `--allow-new-genre`); mv-only on one filesystem, destinations never overwritten, emptied sources pruned; the package's one folder-moving mode: dry-run by default, `--apply` performs, every move appended to a manifest TSV written ahead of the rename (a pending intent row flushed and fsynced first, the completed row after; a move whose undo record cannot be made durable is refused) that `--revert` replays in reverse (a revert carries its own `--json` run summary and refuses `--where`: a recorded manifest has no tag rows for a rule to select) |
-| Cover embed | `--embedArt` | Embed each album folder's cover image into the folder's audio files that carry no embedded art (files that already have art are never touched); `--fetch` additionally fetches a `cover.jpg` for folders with no art at all — the Cover Art Archive first when the file carries a MusicBrainz release ID, else the iTunes Search API with a candidate artist/album match — validating the download is a real JPEG/PNG at least `--min-art-res` on its short side, not severely non-square, and taking https URLs only (a read-only lookup, the package's other network touchpoints beside `--lyrics`); write mode, dry-run by default, log `<root>/embedart.log` |
+| Cover embed | `--embedArt` | Embed each album folder's cover image into the folder's audio files that carry no embedded art (files that already have art are never touched); `--fetch` additionally fetches a `cover.jpg` for folders with no art at all (the Cover Art Archive first when the file carries a MusicBrainz release ID, else the iTunes Search API with a candidate artist/album match), validating the download is a real JPEG/PNG at least `--min-art-res` on its short side, not severely non-square, and taking https URLs only (a read-only lookup, the package's other network touchpoints beside `--lyrics`); write mode, dry-run by default, log `<root>/embedart.log` |
 | FLAC to Opus | `--flac2opus` | Encode each FLAC to a same-stem Opus via `ffmpeg` (`--bitrate`, default 128k; `--workers` parallelizes the pool), verify the duration against the source, copy tags and cover art with mutagen (the FLAC's own `REPLAYGAIN_*` stamps are not copied), and only then atomically replace the output and delete the FLAC (`--keep-flac` keeps it); a pre-existing same-stem `.opus` is skipped outright and no failure path can delete it, a failed conversion or commit removes its temp file and keeps the FLAC. A failed source removal keeps both files and reports an error. Requires `ffmpeg` (exit 2 without it); write mode, dry-run by default, log `<root>/flac2opus.log` |
 | Rating reconcile | `--rerate` | Rewrite exactly the two POPM bytes DeaDBeeF and foobar2000 read differently (127 -> 64, 254 -> 196) so both players show the same stars; MP3/POPM only, the remap keys on the byte alone (no email filter), foobar's canonical bytes and MusicBee's are left alone, idempotent; write mode, dry-run by default, log `<root>/rerate.log` |
 
@@ -179,7 +185,7 @@ grouped by severity or category with headers and relative paths; designed
 for human reading. `--json` swaps the report for a machine-readable JSON
 document (the uniform envelope `{mode, root, findings, payload}` for stats
 and the tag-reading audits; a run summary with counts and the
-`dry_run`/committed flag for the write modes). In JSON mode stdout carries
+`dry_run` flag for the write modes). In JSON mode stdout carries
 nothing but the document: the human intro banners print in text mode only.
 `--fail-on-findings` makes an audit exit 1 when it has findings (the default
 stays 0) so a cron/CI job can gate on a clean report; refusals stay exit 2
@@ -282,6 +288,8 @@ modes; nothing is implemented there anymore, so a script and its
 deprecation line to stderr pointing at its mode: `--embedArt` folded
 `slipcover.py`, `--flac2opus` folded `flac2opus.py`, and `--rerate` folded
 `rerate.py` (the last three standalone implementations). The launchers keep
-their historical CLIs — apply-by-default where the script always applied, so
-aliases and cron don't change — and the directory retires in 6.8.0; after
-that, the package modes are the only entry points.
+their historical CLIs (apply-by-default where the script always applied, so
+aliases and cron don't change), and the directory retires once the aliases
+and cron that hit the launchers are migrated to the `lattice --*` modes;
+the retirement release is whatever comes after that migration, not a named
+version. After that, the package modes are the only entry points.

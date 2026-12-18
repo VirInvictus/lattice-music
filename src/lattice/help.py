@@ -178,8 +178,9 @@ SHARED: dict[str, Opt] = {
         "--json",
         "Machine-readable output: an audit/stats run writes the JSON report "
         "envelope {mode, root, findings, payload}, a write run ends with a "
-        "JSON summary {mode, root, dry_run, counts}. .txt stays the default; "
-        "--output - pipes. Unsupported modes refuse --json.",
+        "JSON summary {mode, root, dry_run, counts}. The document replaces "
+        "the text report (stdout stays the default; --output PATH makes it "
+        "a file). Unsupported modes refuse --json.",
     ),
     "fail_on_findings": Opt(
         "fail_on_findings",
@@ -1433,7 +1434,7 @@ def render_index(color: bool | None = None) -> str:
         ),
         (
             st.tokens(SHARED["output"].flag),
-            "Report path; each mode's default is in its help page.",
+            "Report path; omit it (or pass '-') to print to the terminal.",
         ),
         (
             st.tokens(SHARED["where"].flag),

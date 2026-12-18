@@ -1,5 +1,11 @@
 # lattice-music Patch Notes
 
+## 2026-12-18 (no version bump: the docs sweep)
+
+- The living docs reconciled with the code: `.github/SECURITY.md` now describes the stdout-default reports, the full write-mode list, the subprocess surface, and the two read-only network lookups; the "retires in 6.8.0" claims became the unversioned migration-gated wording in README, spec, AGENTS, and the nine launcher banners (the tagged patchnotes entries keep their original text as release records); spec.md's §1/§2/§3 contradictions with §5 resolved and the layer list completed; help.py's stale touchpoint and report-default prose updated with docs/help.md regenerated; README's dead anchor, ingest examples (library root, not the staging inbox), launcher list, log paths, and mode/flag lists matched to the dispatch; the import skill's launcher invocations became the `lattice --*` forms; the unreferenced b7 research report pruned.
+
+Tracks #51 and the non-screenshot half of #52.
+
 ## v6.11.0 (2026-12-18): Extend the rule grammar, mirror export, lyrics resilience, and cover sourcing
 
 - The `--where`/`--playlist` rule grammar gains `year` and `trackno` fields plus three whitelisted pure helpers (`icontains`, `ieq`, `matches`); an invalid regex refuses up front with exit 2, arbitrary calls stay refused, and `==`/`in` keep their exact case-sensitive semantics.
