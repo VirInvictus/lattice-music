@@ -24,7 +24,14 @@ from lattice.modes.audit import (
     run_stray_audit,
     run_verify_replaygain,
 )
-from lattice.modes.integrity import run_flac_mode
+from lattice.modes.ingest import run_ingest
+from lattice.modes.integrity import (
+    run_flac_mode,
+    run_mp3_mode,
+    run_opus_mode,
+    run_wav_mode,
+    run_wma_mode,
+)
 from lattice.modes.library import (
     diff_snapshot,
     write_ai_library,
@@ -541,6 +548,131 @@ class CliTuiKwargsParityTests(unittest.TestCase):
             main_menu=True,
         )
 
+    def test_mp3_integrity_takes_an_ffmpeg_path(self):
+        # The decode modes always run through ffmpeg, so the TUI asks for
+        # the path (blank = PATH), never a y/N tool choice: its True used
+        # to reach Path() and TypeError on every "y" answer.
+        self._parity(
+            mode="run_mp3_mode",
+            real=run_mp3_mode,
+            cli_argv=[
+                "--testMP3",
+                "--root",
+                self.ROOTS[0],
+                "--output",
+                self.OUT,
+                "--ffmpeg",
+                "/usr/bin/ffmpeg",
+                "--only-errors",
+            ],
+            selections=[(1, 1), tui._SEL_QUIT],
+            answers={
+                "Output file": self.OUT,
+                "Workers": 4,
+                "ffmpeg path": "/usr/bin/ffmpeg",
+                "List passing": False,
+                "Resume": False,
+            },
+            main_menu=True,
+        )
+
+    def test_opus_integrity_takes_an_ffmpeg_path(self):
+        self._parity(
+            mode="run_opus_mode",
+            real=run_opus_mode,
+            cli_argv=[
+                "--testOpus",
+                "--root",
+                self.ROOTS[0],
+                "--output",
+                self.OUT,
+                "--ffmpeg",
+                "/usr/bin/ffmpeg",
+                "--only-errors",
+            ],
+            selections=[(1, 2), tui._SEL_QUIT],
+            answers={
+                "Output file": self.OUT,
+                "Workers": 4,
+                "ffmpeg path": "/usr/bin/ffmpeg",
+                "List passing": False,
+            },
+            main_menu=True,
+        )
+
+    def test_wav_integrity_takes_an_ffmpeg_path(self):
+        self._parity(
+            mode="run_wav_mode",
+            real=run_wav_mode,
+            cli_argv=[
+                "--testWAV",
+                "--root",
+                self.ROOTS[0],
+                "--output",
+                self.OUT,
+                "--ffmpeg",
+                "/usr/bin/ffmpeg",
+                "--only-errors",
+            ],
+            selections=[(1, 3), tui._SEL_QUIT],
+            answers={
+                "Output file": self.OUT,
+                "Workers": 4,
+                "ffmpeg path": "/usr/bin/ffmpeg",
+                "List passing": False,
+            },
+            main_menu=True,
+        )
+
+    def test_wma_integrity_takes_an_ffmpeg_path(self):
+        self._parity(
+            mode="run_wma_mode",
+            real=run_wma_mode,
+            cli_argv=[
+                "--testWMA",
+                "--root",
+                self.ROOTS[0],
+                "--output",
+                self.OUT,
+                "--ffmpeg",
+                "/usr/bin/ffmpeg",
+                "--only-errors",
+            ],
+            selections=[(1, 4), tui._SEL_QUIT],
+            answers={
+                "Output file": self.OUT,
+                "Workers": 4,
+                "ffmpeg path": "/usr/bin/ffmpeg",
+                "List passing": False,
+            },
+            main_menu=True,
+        )
+
+    def test_ingest_baseline_reaches_snapshot(self):
+        # The TUI used to pass baseline= (the CLI flag name) to run_ingest,
+        # which takes snapshot=: every interactive ingest run died with a
+        # TypeError before the menu did anything.
+        baseline = "/tmp/parity-snapshot.json"
+        self._parity(
+            mode="run_ingest",
+            real=run_ingest,
+            cli_argv=[
+                "--ingest",
+                self.ROOTS[0],
+                "--apply",
+                "--allow-new-genre",
+                "--baseline",
+                baseline,
+            ],
+            selections=[(4, 9), tui._SEL_QUIT],
+            answers={
+                "Allow creating": True,
+                "Snapshot baseline": baseline,
+                "APPLY the full ritual": True,
+            },
+            main_menu=True,
+        )
+
     # NOTE: clean/apestrip/lyrics have no parity cases on purpose — the TUI
     # gate passes assume_yes=True where the CLI face keeps its own TTY
     # prompt, so the kwargs legitimately differ on that one flag. Their
@@ -586,6 +718,44 @@ class RootPassthroughTests(unittest.TestCase):
         rc, _title, notified = self._session(vanished, tui._SEL_QUIT, existing=[])
         self.assertEqual(rc, 1)
         self.assertTrue(any("/gone/Music" in n for n in notified))
+
+    def test_first_run_prompts_saves_and_continues(self):
+        # Empty config + TTY: the TUI prompts (README promises both faces),
+        # re-asks a typo, saves the validated directory, and continues in.
+        good = str((Path(__file__).parent / "fixtures" / "library").resolve())
+        saved = []
+        notified = []
+        with (
+            mock.patch.object(tui, "get_library_roots", side_effect=[[], [good]]),
+            mock.patch.object(tui, "get_library_root", return_value=good),
+            mock.patch.object(tui.os.path, "isdir", side_effect=lambda p: p == good),
+            mock.patch.object(tui, "set_library_root", side_effect=saved.append),
+            mock.patch.object(tui, "ask", side_effect=["/nowhere/typo", good]),
+            mock.patch.object(tui, "notify", side_effect=notified.append),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(tui, "_select_main", side_effect=[tui._SEL_QUIT]) as sel,
+            mock.patch.object(tui.sys.stdin, "isatty", return_value=True),
+        ):
+            rc = tui._menu_session()
+        self.assertEqual(rc, 0)
+        self.assertEqual(saved, [good])
+        self.assertTrue(any("Not a directory" in n for n in notified))
+        self.assertTrue(any("saved" in n for n in notified))
+        sel.assert_called_once()
+
+    def test_first_run_blank_answer_stops_cleanly(self):
+        notified = []
+        with (
+            mock.patch.object(tui, "get_library_roots", return_value=[]),
+            mock.patch.object(tui, "ask", side_effect=[""]),
+            mock.patch.object(tui, "notify", side_effect=notified.append),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(tui, "_select_main") as sel,
+            mock.patch.object(tui.sys.stdin, "isatty", return_value=True),
+        ):
+            rc = tui._menu_session()
+        self.assertEqual(rc, 1)
+        sel.assert_not_called()
 
     def test_write_mode_refuses_multi_root(self):
         rc, _title, notified = self._session(self.ROOTS, (4, 0))

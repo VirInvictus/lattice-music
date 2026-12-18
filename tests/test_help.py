@@ -179,6 +179,26 @@ class HelpPathTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("LIBRARY TREES & EXPORTS", out)
 
+    def test_help_help_prints_the_index(self):
+        # `lattice help --help` asks for help about help: the index, exit 0
+        # (it used to refuse as an unknown topic and exit 2).
+        for argv in (["help", "--help"], ["help", "-h"]):
+            rc, out = _main(argv)
+            self.assertEqual(rc, 0)
+            self.assertIn("usage: lattice MODE [ROOT] [options]", out)
+
+    def test_help_json_with_a_topic_refuses(self):
+        # The machine surface is index-shaped: `help clean --json` must not
+        # silently drop the --json (it used to print the clean page as if
+        # the flag had not been typed).
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            rc = cli.main(["help", "clean", "--json"])
+        self.assertEqual(rc, 2)
+        lines = buf.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("--json", lines[0])
+
     def test_unknown_topic_is_a_usage_error(self):
         buf = io.StringIO()
         with contextlib.redirect_stderr(buf):

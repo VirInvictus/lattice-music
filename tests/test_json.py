@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,6 +170,75 @@ class MissingRootExitClassTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIn("No audio", out)
             self.assertEqual(err, "")
+
+
+class CliContractRefusalTests(unittest.TestCase):
+    """The surface contract (AGENTS.md): a user-input error is one clean
+    line on stderr and exit 2, never a raw traceback or a help dump. All
+    three shapes here escaped as tracebacks or help output before the
+    v6.8.9 guard in cli.main."""
+
+    FIXTURE = str(Path(__file__).parent / "fixtures" / "library")
+
+    def _main_both(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            rc = cli.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_blank_diff_refuses_like_where_and_revert(self):
+        # --diff "$SNAP" with SNAP unset used to print the whole help index
+        # on stdout with nothing on stderr.
+        rc, out, err = self._main_both(["--diff", "", self.FIXTURE])
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("blank --diff", err)
+
+    def test_bad_layout_is_a_clean_refusal(self):
+        rc, _out, err = self._main_both(
+            ["--auditStrays", self.FIXTURE, "--layout", "bad"]
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("error: layout", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_directory_output_path_is_a_clean_refusal(self):
+        rc, _out, err = self._main_both(
+            ["--stats", self.FIXTURE, "--output", tempfile.gettempdir()]
+        )
+        self.assertEqual(rc, 2)
+        self.assertNotIn("Traceback", err)
+        self.assertIn("error:", err)
+
+
+class FirstRunPromptTests(unittest.TestCase):
+    """The first-run prompt must not persist a typo: a non-directory is
+    re-asked, and only a real directory reaches config.json (the saved
+    typo used to make every later run silently scan nothing)."""
+
+    def test_non_directory_is_reasked_and_never_saved(self):
+        with tempfile.TemporaryDirectory() as td:
+            good = Path(td) / "Music"
+            good.mkdir()
+            out = io.StringIO()
+            with (
+                contextlib.redirect_stdout(out),
+                mock.patch.object(sys.stdin, "isatty", return_value=True),
+                mock.patch("lattice.config.get_library_roots", return_value=[]),
+                mock.patch(
+                    "builtins.input",
+                    side_effect=["/tmp/lattice-no-such-typo", str(good)],
+                ),
+                mock.patch("lattice.config.CONFIG_FILE", str(Path(td) / "config.json")),
+            ):
+                rc = cli.main(["--stats"])
+            self.assertEqual(rc, 0)
+            saved = json.loads((Path(td) / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["library_root"], str(good))
+            self.assertIn("is not a directory", out.getvalue())
 
 
 class StdoutByDefaultTests(unittest.TestCase):

@@ -32,9 +32,7 @@ if __name__ == "__main__":
             multiprocessing.freeze_support()
 
     from lattice.cli import main
-    from lattice.utils import _reset_terminal
 
-    try:
-        sys.exit(main())
-    finally:
-        _reset_terminal()
+    # The terminal reset lives in cli.main itself since v6.8.9, so the
+    # console script and python -m behave identically.
+    sys.exit(main())

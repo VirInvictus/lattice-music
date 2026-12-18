@@ -43,6 +43,9 @@ class ModuleEntrypointTests(unittest.TestCase):
         cli.assert_not_called()
 
     def test_normal_entrypoint_passes_options_to_cli(self):
+        # The entrypoint delegates the terminal reset to cli.main (v6.8.9:
+        # the installed console script never ran __main__.py, so its guard
+        # there left `lattice` without one; main owns it now).
         for frozen in (False, True):
             with (
                 self.subTest(frozen=frozen),
@@ -50,11 +53,17 @@ class ModuleEntrypointTests(unittest.TestCase):
                 patch.object(sys, "argv", ["lattice", "--stats", "--unknown-option"]),
                 patch("multiprocessing.freeze_support") as freeze,
                 patch("lattice.cli.main", return_value=2) as cli,
-                patch("lattice.utils._reset_terminal") as reset,
                 self.assertRaises(SystemExit) as result,
             ):
                 runpy.run_module("lattice.__main__", run_name="__main__")
             self.assertEqual(result.exception.code, 2)
             freeze.assert_not_called()
             cli.assert_called_once_with()
-            reset.assert_called_once_with()
+
+    def test_main_owns_the_terminal_reset(self):
+        from lattice import cli
+
+        with patch.object(cli, "_reset_terminal") as reset:
+            rc = cli.main(["--help"])
+        self.assertEqual(rc, 0)
+        reset.assert_called_once_with()

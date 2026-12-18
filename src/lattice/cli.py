@@ -1,10 +1,12 @@
 import argparse
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
 from lattice import help as lattice_help
 from lattice.config import VERSION, get_layout
+from lattice.utils import _reset_terminal
 from lattice.modes.apestrip import run_apestrip
 from lattice.modes.artwork import (
     run_art_mismatch_audit,
@@ -256,6 +258,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """The public entry (console script and `python -m lattice`): dispatch
+    plus the two contract guards. A user-input error that escapes a mode
+    becomes one clean stderr line (never a traceback, the AGENTS.md surface
+    contract), and the terminal state is always restored; the console
+    script never went through __main__.py's reset before v6.8.9."""
+    try:
+        return _dispatch(argv)
+    except (ValueError, OSError, sqlite3.OperationalError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    finally:
+        _reset_terminal()
+
+
+def _dispatch(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     if len(argv) == 0:
@@ -269,10 +286,23 @@ def main(argv: list[str] | None = None) -> int:
         if len(argv) == 1:
             print(lattice_help.render_index())
             return 0
-        if argv[1] == "--json":
-            # the machine surface: the whole registry as JSON, never colored
-            print(lattice_help.help_json())
+        rest = argv[1:]
+        if all(a in ("-h", "--help") for a in rest):
+            # `lattice help --help` asks for help about help: the index is
+            # the answer, not an unknown-topic refusal.
+            print(lattice_help.render_index())
             return 0
+        if "--json" in rest:
+            # the machine surface: the whole registry as JSON, never colored
+            if len(rest) == 1:
+                print(lattice_help.help_json())
+                return 0
+            print(
+                "error: --json renders the whole machine index; "
+                "it does not combine with a topic",
+                file=sys.stderr,
+            )
+            return 2
         dest = lattice_help.resolve_topic(argv[1])
         if dest is None:
             print(
@@ -459,16 +489,24 @@ def main(argv: list[str] | None = None) -> int:
                 root = config_roots
             elif sys.stdin.isatty():
                 print("First run: No library root configured.")
-                raw_input_root = input(
-                    "Enter path to your music library (or press Enter for current directory): "
-                ).strip()
-                if raw_input_root:
+                while True:
+                    raw_input_root = input(
+                        "Enter path to your music library (or press Enter for current directory): "
+                    ).strip()
+                    if not raw_input_root:
+                        root = [os.path.abspath(".")]
+                        break
                     single = os.path.abspath(os.path.expanduser(raw_input_root))
-                    set_library_root(single)
-                    print(f"Library root saved to {single}")
-                    root = [single]
-                else:
-                    root = [os.path.abspath(".")]
+                    if os.path.isdir(single):
+                        set_library_root(single)
+                        print(f"Library root saved to {single}")
+                        root = [single]
+                        break
+                    # A typo must not be persisted into config.json: the
+                    # next run would silently scan nothing.
+                    print(
+                        f"'{raw_input_root}' is not a directory; try again or press Enter for the current directory."
+                    )
             else:
                 root = [os.path.abspath(".")]
 
@@ -727,7 +765,13 @@ def main(argv: list[str] | None = None) -> int:
             output = args.output
             return write_snapshot(root, output, quiet=args.quiet)
 
-        if args.diff_snapshot:
+        if args.diff_snapshot is not None:
+            # Same presence rule as --where and --revert: a lost shell
+            # variable (`--diff "$SNAP"` with SNAP unset) must refuse, not
+            # fall through to the help index on stdout.
+            if not args.diff_snapshot.strip():
+                print("error: blank --diff snapshot path", file=sys.stderr)
+                return 2
             output = args.output
             return diff_snapshot(root, args.diff_snapshot, output, quiet=args.quiet)
 

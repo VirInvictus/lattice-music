@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.8.9 (2026-12-18): Fix TUI dispatch crashes and CLI startup gaps
+
+- The TUI's ingest entry passes `snapshot=` (it passed the CLI flag name `baseline=`, which `run_ingest` does not take, so every interactive ingest died with a TypeError), and the MP3/Opus/WAV/WMA scan entries prompt for an optional ffmpeg path (blank = PATH) instead of a y/N tool choice whose True reached `Path()` and crashed on every "y".
+- The installed `lattice` console script now restores the terminal like `python -m lattice`: the reset guard moved from `__main__.py` into `cli.main()`, which also draws the contract net, so an escaping layout, output-path, or database error is one clean stderr line and exit 2 instead of a traceback.
+- `--diff ""` refuses like `--where` and `--revert` instead of printing the help index, `lattice help --help` and `help -h` print the index (they used to refuse as an unknown topic), and `help TOPIC --json` refuses instead of silently dropping the flag.
+- The first-run prompt validates what it saves on both faces: the CLI re-asks a non-directory instead of persisting it, and the TUI prompts for a root on a fresh config instead of exiting 1 silently.
+
+Tracks #31 and #44.
+
 ## v6.8.8 (2026-12-18): Make the test suite safe to run anywhere
 
 - Write-mode tests force a non-TTY stdin and an isolated config.json, so `python -m unittest discover` cannot block on a confirmation prompt and an ambient `~/.config/lattice/config.json` can no longer steer a run. The two tests that exercise a declined prompt patch the prompt seam itself, because vir_tui's TTY confirmation is a curses reader that never touches `input()`.

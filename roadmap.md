@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| TUI dispatch and CLI contracts | v6.8.9 (2026-12-18) | Bound TUI ingest and ffmpeg prompts, console-script terminal reset, the clean-error net, blank `--diff`, `help --help`, and validated first-run prompts (#31, #44) |
 | Test-suite trust | v6.8.8 (2026-12-18) | TTY-safe `unittest discover`, host-config isolation, direct-run completeness, and integrity builder argv pins (#45, #30) |
 | Per-track write resilience | v6.8.7 (2026-12-13) | Preserved APEv2 on ID3 save failure, isolated lyrics read errors, and reported conversion commit failures (#46) |
 | Cover art write safety | v6.8.6 (2026-12-13) | Confirmation before fetching, bounded HTTPS downloads, and atomic cover writes (#38) |

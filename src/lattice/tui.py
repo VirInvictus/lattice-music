@@ -1,4 +1,5 @@
 import os
+import sys
 
 from vir_tui import (
     CancelledError,
@@ -307,11 +308,15 @@ def interactive_menu() -> int:
         return 130
 
 
-def _integrity_prompts() -> tuple[int, bool, bool]:
+def _integrity_prompts() -> tuple[int, str | None, bool]:
     workers = prompt_int("Workers", 4)
-    ffmpeg = ask_yn("Use ffmpeg instead of native tools? (y/N)")
+    # MP3/Opus/WAV/WMA always decode through ffmpeg, so unlike the FLAC
+    # entry there is no native-tool choice: ask for the path (blank = PATH),
+    # matching --ffmpeg. The old ask_yn here handed a bool to Path() and
+    # crashed every "y" answer with a TypeError.
+    ffmpeg_path = ask("ffmpeg path (blank = PATH)", "").strip()
     include_ok = ask_yn("List passing files too? (y/N)")
-    return workers, ffmpeg, include_ok
+    return workers, ffmpeg_path or None, include_ok
 
 
 def _library_submenu(roots: list[str]) -> None:
@@ -438,6 +443,28 @@ def _menu_session() -> int:
         if not roots:
             if configured:
                 notify(f"Configured library root not found: {configured[0]}")
+                return 1
+            if sys.stdin.isatty():
+                # First run: the CLI face prompts too (README promises both),
+                # so a fresh TUI install must not exit silently with no
+                # message. A typo is re-asked, never persisted.
+                notify("No library root configured yet.")
+                try:
+                    while True:
+                        raw = ask(
+                            "Path to your music library (blank = quit)", ""
+                        ).strip()
+                        if not raw:
+                            return 1
+                        single = os.path.abspath(os.path.expanduser(raw))
+                        if os.path.isdir(single):
+                            set_library_root(single)
+                            notify(f"Library root saved: {single}")
+                            break
+                        notify(f"Not a directory: {single}")
+                except CancelledError:
+                    return 1
+                continue
             return 1
         single = get_library_root()
 
@@ -1054,7 +1081,7 @@ def _menu_session() -> int:
                     run_ingest,
                     roots[0],
                     apply=apply,
-                    baseline=os.path.expanduser(baseline) if baseline else None,
+                    snapshot=os.path.expanduser(baseline) if baseline else None,
                     allow_new_genre=new_genre,
                     quiet=False,
                 )
