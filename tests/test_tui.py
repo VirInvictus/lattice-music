@@ -766,5 +766,62 @@ class RootPassthroughTests(unittest.TestCase):
         self.assertTrue(any("exactly one library root" in n for n in notified))
 
 
+class MenuCursorPersistenceTests(unittest.TestCase):
+    """vir-tui 2.8.0 adoption (issue #62): preserve menu cursor position with
+    default=last_choice across both menu loops and remove dead fallback checks."""
+
+    ROOTS = [str((Path(__file__).parent / "fixtures" / "library").resolve())]
+
+    def test_select_wrappers_forward_default_to_tui_select(self):
+        with mock.patch.object(tui, "tui_select", return_value=None) as sel:
+            tui._select_main("lattice-music", default=(3, 2))
+            tui._select_library(default=(0, 4))
+        self.assertEqual(sel.call_args_list[0].kwargs["default"], (3, 2))
+        self.assertEqual(sel.call_args_list[1].kwargs["default"], (0, 4))
+
+    def test_main_menu_persists_last_choice_across_runs(self):
+        seen_defaults: list = []
+        selections = iter([(0, 1), "invalid", tui._SEL_QUIT])
+
+        def fake_select(_title, *, default=None):
+            seen_defaults.append(default)
+            return next(selections)
+
+        with (
+            mock.patch.object(tui, "get_library_roots", return_value=self.ROOTS),
+            mock.patch.object(tui, "get_library_root", return_value=self.ROOTS[0]),
+            mock.patch.object(tui, "get_layout", return_value="{artist}/{album}"),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(tui, "_select_main", side_effect=fake_select),
+            mock.patch.object(tui, "ask", side_effect=["", "{artist}/{album}"]),
+            mock.patch.object(tui, "run_with_capture"),
+        ):
+            rc = tui._menu_session()
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen_defaults, [None, (0, 1), (0, 1)])
+
+    def test_library_submenu_persists_last_choice_across_runs(self):
+        seen_defaults: list = []
+        selections = iter([(0, 1), "invalid", tui._SEL_LIB_BACK])
+
+        def fake_select(*, default=None):
+            seen_defaults.append(default)
+            return next(selections)
+
+        with (
+            mock.patch.object(tui, "get_layout", return_value="{artist}/{album}"),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(tui, "_select_library", side_effect=fake_select),
+            mock.patch.object(tui, "prompt_out", return_value="ai.txt"),
+            mock.patch.object(tui, "run_with_capture"),
+        ):
+            tui._library_submenu(list(self.ROOTS))
+        self.assertEqual(seen_defaults, [None, (0, 1), (0, 1)])
+
+    def test_tui_source_has_no_dead_fallback_checks(self):
+        src = Path(tui.__file__).read_text(encoding="utf-8")
+        self.assertNotIn('== "fallback"', src)
+
+
 if __name__ == "__main__":
     unittest.main()

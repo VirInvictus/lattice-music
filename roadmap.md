@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| vir-tui 2.8.0 adoption | v6.13.0 (2026-12-27) | `vir-tui>=2.8.0` floor bump, `uv.lock` relock, TUI menu cursor persistence via `default=last_choice`, and removal of dead `"fallback"` checks (#62) |
 | Transcode byte safety | v6.12.1 (2026-12-27) | Unique exclusive flac2opus staging, atomic no-clobber commit, post-save decode/metadata/digest verification, source-digest recheck before retirement, and safe bounded mirror refresh (#64) |
 | Feature cut | v6.12.0 (2026-12-18) | Unreachable optional-dependency shims deleted and the dead `--health --verbose` flag cut (#59) |
 | Feature proposals | v6.11.0 (2026-12-18) | Rule-grammar fields and helpers, the flac2opus mirror export, lyrics resilience layers, and validated cover sourcing with a Cover Art Archive fallback (#53, #55, #56, #54) |

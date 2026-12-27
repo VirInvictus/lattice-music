@@ -281,19 +281,24 @@ _SEL_QUIT = (6, 0)
 _SEL_LIB_BACK = (1, 0)
 
 
-def _select_main(title: str) -> tuple | None:
+def _select_main(title: str, *, default: tuple[int, int] | None = None) -> tuple | None:
     return tui_select(
-        title, _MAIN_SECTIONS, aliases=_MAIN_ALIASES, letter_keys=_LETTER_KEYS
+        title,
+        _MAIN_SECTIONS,
+        aliases=_MAIN_ALIASES,
+        letter_keys=_LETTER_KEYS,
+        default=default,
     )
 
 
-def _select_library() -> tuple | None:
+def _select_library(*, default: tuple[int, int] | None = None) -> tuple | None:
     return tui_select(
         "Library Tree & Exports",
         _LIB_SECTIONS,
         hints="↑↓ Navigate  ⏎ Select  Esc Back",
         aliases=_LIB_ALIASES,
         letter_keys=_LETTER_KEYS,
+        default=default,
     )
 
 
@@ -320,15 +325,16 @@ def _integrity_prompts() -> tuple[int, str | None, bool]:
 
 
 def _library_submenu(roots: list[str]) -> None:
+    last_choice: tuple[int, int] | None = None
     while True:
         reset_terminal()
-        result = _select_library()
-        if result == "fallback":
-            continue
+        result = _select_library(default=last_choice)
         if result == "invalid":
             continue
         if result is None or result == _SEL_LIB_BACK:
             return
+        if isinstance(result, tuple):
+            last_choice = result
 
         try:
             if result == (0, 0):
@@ -433,6 +439,7 @@ def _library_submenu(roots: list[str]) -> None:
 
 
 def _menu_session() -> int:
+    last_choice: tuple[int, int] | None = None
     while True:
         # Multi-root configs (a `library_roots` array) scan together, exactly
         # as cli.py passes its roots list to the modes; a single configured
@@ -474,16 +481,16 @@ def _menu_session() -> int:
             title = f"lattice-music (root: {roots[0]})"
 
         reset_terminal()
-        result = _select_main(title)
-
-        if result == "fallback":
-            continue
+        result = _select_main(title, default=last_choice)
 
         if result == "invalid":
             continue
 
         if result is None or result == _SEL_QUIT:
             return 0
+
+        if isinstance(result, tuple):
+            last_choice = result
 
         try:
             if result == _SEL_CHANGE_ROOT:

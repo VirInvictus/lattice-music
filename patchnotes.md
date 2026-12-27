@@ -1,5 +1,13 @@
 # lattice-music Patch Notes
 
+## v6.13.0 (2026-12-27): Adopt vir-tui 2.8.0 with menu cursor persistence
+
+- Raised the `vir-tui` floor in `pyproject.toml` (both package dependencies and the Hatch default environment) from `>=2.6.0` to `>=2.8.0` and relocked `uv.lock`, picking up the `vir-tui` 2.6.1 through 2.8.0+ fixes (active pager search highlight, ASCII fallback on non-UTF-8 stdout, `ProgressBox` throttling, `KEY_RESIZE` redraws, narrow-pane fitting, and PTY `VERASE` teardown).
+- Threaded `default=last_choice` through `_select_main()` and `_select_library()` in `src/lattice/tui.py` so both interactive menus reopen on the previously selected entry instead of resetting to row 0 after every mode run.
+- Removed the two dead `if result == "fallback": continue` branches in `src/lattice/tui.py` ahead of `vir-tui` 3.0's removal of `FALLBACK`.
+
+Tracks #62.
+
 ## v6.12.1 (2026-12-27): Verify exact bytes and block late collisions in flac2opus
 
 - `--flac2opus` now stages each encode to a unique exclusive same-directory temp file (`O_CREAT | O_EXCL`) instead of a shared `.opus.part` path, preventing concurrent runs from colliding on staging files.
