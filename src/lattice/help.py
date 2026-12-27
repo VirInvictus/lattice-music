@@ -170,8 +170,8 @@ SHARED: dict[str, Opt] = {
         "Accepted by: --library, --ai-library, --all-wings, --ai-wings, "
         "--exportDb, --stats, --auditTags, --auditAlbums, --auditBitrate, "
         "--auditReplayGain, --healthScore, --duplicates, --genreTidy-build, "
-        "--genreTidy-apply, --genreMap, --replayGain, --flac2opus; everywhere "
-        "else --where is a usage error (exit 2).",
+        "--genreTidy-apply, --genreMap, --replayGain, --flac2opus, --manifest, "
+        "--verifyManifest; everywhere else --where is a usage error (exit 2).",
     ),
     "json": Opt(
         "json",
@@ -186,10 +186,10 @@ SHARED: dict[str, Opt] = {
         "fail_on_findings",
         "--fail-on-findings",
         "Exit 1 when the audit found something (default 0), so a cron or CI "
-        "job can gate on a clean report. Gateable by exactly six modes: "
+        "job can gate on a clean report. Gateable by seven modes: "
         "--auditTags, --auditAlbums, --auditBitrate, --auditReplayGain, "
-        "--healthScore, --duplicates (the other audits, and the integrity "
-        "scans, refuse it).",
+        "--healthScore, --duplicates, --verifyManifest (the other audits, and "
+        "the integrity scans, refuse it).",
     ),
     "apply": Opt(
         "apply",
@@ -327,6 +327,100 @@ MODES: tuple[Mode, ...] = (
         usage="lattice --diff SNAPSHOT [ROOT] [--output PATH]",
         example="lattice --diff before-reorg.tsv ~/Music",
         shared=("root", "output", "quiet"),
+    ),
+    Mode(
+        dest="manifest",
+        flag="--manifest",
+        category="reports",
+        summary="Portable audio preservation manifest (full/stream/PCM fixity)",
+        detail="Write a read-only versioned JSON preservation manifest for one "
+        "library root using root-relative POSIX paths (no absolute paths or "
+        "exported file/lyric contents). Records distinct full-file SHA-256, "
+        "parsed encoded-stream SHA-256 (MP3/FLAC/M4A; unsupported or malformed "
+        "containers stay explicitly unverified, never using samples or "
+        "duration as proof), RFC 9639 FLAC STREAMINFO decoded-PCM MD5, and "
+        "optional full decoded-PCM SHA-256 via ffmpeg (--decode-pcm) with "
+        "recorded decoder version. Add --include-extras to hash album-folder "
+        "artwork, cue, log, lyrics, and extras alongside their tracks. --where "
+        "scopes album-granularly.",
+        usage="lattice --manifest [ROOT] [--output PATH] [--include-extras] "
+        "[--decode-pcm] [--ffmpeg PATH] [--where EXPR]",
+        example="lattice --manifest ~/Music --include-extras --output manifest.json",
+        shared=("root_one", "output", "layout", "where", "quiet"),
+        own=(
+            Opt(
+                "include_extras",
+                "--include-extras",
+                "Include album-folder artwork, cue, log, lyrics, and extras "
+                "(hashes and identities only, never file contents).",
+            ),
+            Opt(
+                "decode_pcm",
+                "--decode-pcm",
+                "Also compute full decoded-PCM SHA-256 via ffmpeg with "
+                "recorded decoder version.",
+            ),
+            Opt(
+                "ffmpeg",
+                "--ffmpeg PATH",
+                "Path to ffmpeg binary for --decode-pcm (default: PATH).",
+            ),
+        ),
+    ),
+    Mode(
+        dest="verify_manifest",
+        flag="--verifyManifest",
+        category="reports",
+        display="--verifyManifest MANIFEST",
+        summary="Verify a tree or replica against a preservation manifest",
+        detail="Compare a durable --manifest JSON baseline against a live "
+        "library root (safe across relocated roots) or against an "
+        "independently supplied replica manifest (--replica). Reports ok, "
+        "changed (distinguishing whole-file retags with intact encoded audio "
+        "from real content/same-size drift), missing (including album "
+        "artifacts), unknown, partial (incomplete traversal or unverified "
+        "decoded-PCM evidence), and unexpected entries. Strictly read-only: "
+        "never resets the baseline or modifies any library file.",
+        usage="lattice --verifyManifest MANIFEST [ROOT | --replica REPLICA] "
+        "[--output PATH] [--include-extras] [--decode-pcm] [--json] "
+        "[--fail-on-findings]",
+        example="lattice --verifyManifest manifest.json ~/Music --fail-on-findings\n"
+        "lattice --verifyManifest baseline.json --replica replica.json --json",
+        shared=(
+            "root_one",
+            "output",
+            "layout",
+            "where",
+            "json",
+            "fail_on_findings",
+            "verbose",
+            "quiet",
+        ),
+        own=(
+            Opt(
+                "replica",
+                "--replica MANIFEST",
+                "Compare against an independently supplied replica manifest "
+                "instead of walking a live root.",
+            ),
+            Opt(
+                "include_extras",
+                "--include-extras",
+                "Include album-folder extras during live verification "
+                "(default: match the baseline's scope).",
+            ),
+            Opt(
+                "decode_pcm",
+                "--decode-pcm",
+                "Also verify full decoded-PCM SHA-256 via ffmpeg during live "
+                "verification.",
+            ),
+            Opt(
+                "ffmpeg",
+                "--ffmpeg PATH",
+                "Path to ffmpeg binary for --decode-pcm (default: PATH).",
+            ),
+        ),
     ),
     Mode(
         dest="playlist",

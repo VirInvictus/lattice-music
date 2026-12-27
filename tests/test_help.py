@@ -59,9 +59,11 @@ class RegistryCompletenessTests(unittest.TestCase):
         parser = cli.build_parser()
         for mode in help_mod.MODES:
             token = mode.flag.split()[0]
-            # --diff consumes the snapshot path; everything else is a
-            # bare switch.
-            argv = [token] + (["snapshot.tsv"] if token == "--diff" else [])
+            # --diff and --verifyManifest consume a file path; everything else
+            # is a bare switch.
+            argv = [token] + (
+                ["snapshot.tsv"] if token in ("--diff", "--verifyManifest") else []
+            )
             args = parser.parse_args(argv)
             self.assertTrue(
                 getattr(args, mode.dest),

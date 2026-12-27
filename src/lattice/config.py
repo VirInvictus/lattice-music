@@ -3,7 +3,7 @@ import sys
 import os
 import re
 
-VERSION = "6.13.0"
+VERSION = "6.14.0"
 
 DEFAULT_LIBRARY_OUTPUT = "music_library.txt"
 DEFAULT_FLAC_OUTPUT = "flac_errors.txt"
@@ -30,6 +30,8 @@ DEFAULT_PLAYLIST_OUTPUT = "smart_playlist.m3u"
 DEFAULT_PLAYLIST_CHECK_OUTPUT = "playlist_check.txt"
 DEFAULT_SNAPSHOT_OUTPUT = "library_snapshot.tsv"
 DEFAULT_SNAPSHOT_DIFF_OUTPUT = "snapshot_diff.txt"
+DEFAULT_MANIFEST_OUTPUT = "preservation_manifest.json"
+DEFAULT_VERIFY_MANIFEST_OUTPUT = "manifest_verify.txt"
 DEFAULT_EXPORTDB_OUTPUT = "library.db"
 
 # Path-extraction layout used to recover artist/album/genre from a file's path

@@ -42,6 +42,7 @@ from lattice.modes.library import (
     write_snapshot,
 )
 from lattice.modes.playlists import generate_playlist, run_check_playlists
+from lattice.modes.preservation import run_manifest, run_verify_manifest
 from lattice.modes.stats import run_stats
 
 
@@ -322,6 +323,57 @@ class CliTuiKwargsParityTests(unittest.TestCase):
             ],
             selections=[(0, 7), tui._SEL_LIB_BACK],
             answers={"Database file": self.OUT},
+            main_menu=False,
+        )
+
+    def test_preservation_manifest(self):
+        self._parity(
+            mode="run_manifest",
+            real=run_manifest,
+            cli_argv=[
+                "--manifest",
+                "--root",
+                self.ROOTS[0],
+                "--output",
+                self.OUT,
+                "--include-extras",
+                "--decode-pcm",
+                "--layout",
+                self.LAYOUT,
+            ],
+            selections=[(0, 8), tui._SEL_LIB_BACK],
+            answers={
+                "Manifest file": self.OUT,
+                "Include album extras": True,
+                "decoded PCM": True,
+            },
+            main_menu=False,
+        )
+
+    def test_verify_preservation_manifest(self):
+        self._parity(
+            mode="run_verify_manifest",
+            real=run_verify_manifest,
+            cli_argv=[
+                "--verifyManifest",
+                "base.json",
+                "--root",
+                self.ROOTS[0],
+                "--output",
+                self.OUT,
+                "--decode-pcm",
+                "--verbose",
+                "--layout",
+                self.LAYOUT,
+            ],
+            selections=[(0, 9), tui._SEL_LIB_BACK],
+            answers={
+                "Baseline manifest": "base.json",
+                "Report file": self.OUT,
+                "Force-include": False,
+                "decoded PCM": True,
+                "empty sections": True,
+            },
             main_menu=False,
         )
 

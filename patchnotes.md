@@ -1,5 +1,15 @@
 # lattice-music Patch Notes
 
+## v6.14.0 (2026-12-27): Add portable audio preservation manifest and baseline verification
+
+- Added `--manifest` (read-only) to generate a versioned, portable JSON audio preservation manifest (`lattice.audio_preservation_manifest` `1.0`) for one library root using root-relative POSIX identities only (never emitting absolute paths or exported file/lyric contents) plus a deterministic BagIt-style payload digest.
+- Separated four distinct equivalence layers without conflating them: full-file SHA-256 (catching same-size/same-mtime byte drift and interior payload changes), parsed encoded-stream SHA-256 over MP3/FLAC/M4A audio ranges (unsupported and malformed containers remain explicitly unverified; partial samples and duration are never proof), RFC 9639 FLAC STREAMINFO MD5 explicitly scoped to decoded PCM (distinguishing `present`, `unset`, and `malformed`), and optional `--decode-pcm` full decoded-PCM SHA-256 via `ffmpeg` with recorded decoder version.
+- Added `--include-extras` to hash album-associated artwork, `.cue`, `.log`, lyrics, and extra files alongside scoped tracks (recording only relative path, role, size, and SHA-256), plus `--where` album-granular scoping and atomic manifest file writes that leave existing baselines untouched on interrupt.
+- Added `--verifyManifest MANIFEST` (with `--replica MANIFEST` for comparing independently supplied replica manifests without walking a root, plus `--json` and `--fail-on-findings`) reporting `ok`, `changed` (distinguishing whole-file retags with intact encoded audio from content drift), `missing`, `unknown`, `partial` (incomplete traversal or unverified decoded-PCM evidence), and `unexpected` outcomes, strictly read-only with no automatic baseline reset.
+- Wired both modes into the TUI's Library Tree & Exports submenu, `lattice/help.py` (`docs/help.md` regenerated), and `spec.md`.
+
+Tracks #63.
+
 ## v6.13.0 (2026-12-27): Adopt vir-tui 2.8.0 with menu cursor persistence
 
 - Raised the `vir-tui` floor in `pyproject.toml` (both package dependencies and the Hatch default environment) from `>=2.6.0` to `>=2.8.0` and relocked `uv.lock`, picking up the `vir-tui` 2.6.1 through 2.8.0+ fixes (active pager search highlight, ASCII fallback on non-UTF-8 stdout, `ProgressBox` throttling, `KEY_RESIZE` redraws, narrow-pane fitting, and PTY `VERASE` teardown).

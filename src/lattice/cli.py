@@ -56,6 +56,7 @@ from lattice.modes.playlists import (
     generate_playlist,
     run_check_playlists,
 )
+from lattice.modes.preservation import run_manifest, run_verify_manifest
 from lattice.modes.replaygain import run_replaygain
 from lattice.modes.retag import run_retag
 from lattice.modes.stats import run_stats
@@ -86,6 +87,8 @@ _WHERE_MODES = frozenset(
         "genre_map",
         "replaygain",
         "flac2opus",
+        "manifest",
+        "verify_manifest",
     }
 )
 
@@ -102,6 +105,7 @@ _JSON_MODES = frozenset(
         "auditReplayGain",
         "health_score",
         "duplicates",
+        "verify_manifest",
         "clean",
         "apestrip",
         "stripratings",
@@ -124,6 +128,7 @@ _FAIL_MODES = frozenset(
         "auditReplayGain",
         "health_score",
         "duplicates",
+        "verify_manifest",
     }
 )
 
@@ -184,6 +189,10 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--stats", action="store_true")
     group.add_argument("--snapshot", action="store_true")
     group.add_argument("--diff", dest="diff_snapshot", metavar="SNAPSHOT", default=None)
+    group.add_argument("--manifest", action="store_true")
+    group.add_argument(
+        "--verifyManifest", dest="verify_manifest", metavar="MANIFEST", default=None
+    )
     group.add_argument("--exportDb", dest="export_db", action="store_true")
     group.add_argument("--clean", action="store_true")
     group.add_argument("--apestrip", action="store_true")
@@ -256,6 +265,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
     )
     p.add_argument("--ffmpeg", default=None)
+    p.add_argument("--include-extras", dest="include_extras", action="store_true")
+    p.add_argument("--decode-pcm", dest="decode_pcm", action="store_true")
+    p.add_argument("--replica", default=None, metavar="MANIFEST")
     p.add_argument("--verbose", action="store_true")
     return p
 
@@ -488,6 +500,38 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 log_path=os.path.join(target_dir, "retag.log"),
                 quiet=args.quiet,
                 json_mode=args.json,
+            )
+
+        if args.verify_manifest is not None and args.replica is not None:
+            if not args.verify_manifest.strip():
+                print("error: blank --verifyManifest path", file=sys.stderr)
+                return 2
+            if not args.replica.strip():
+                print("error: blank --replica manifest path", file=sys.stderr)
+                return 2
+            if args.where is not None:
+                print(
+                    "error: --where cannot scope a --replica manifest comparison",
+                    file=sys.stderr,
+                )
+                return 2
+            if args.include_extras or args.decode_pcm or args.ffmpeg:
+                print(
+                    "error: --include-extras, --decode-pcm, and --ffmpeg do not "
+                    "apply with --replica (it compares already-built manifests)",
+                    file=sys.stderr,
+                )
+                return 2
+            return run_verify_manifest(
+                None,
+                args.verify_manifest,
+                args.output,
+                replica_path=args.replica,
+                layout=args.layout,
+                verbose=args.verbose,
+                quiet=args.quiet,
+                json_mode=args.json,
+                fail_on_findings=args.fail_on_findings,
             )
 
         # Every named root (positional + each --root) is scanned together;
@@ -824,6 +868,39 @@ def _dispatch(argv: list[str] | None = None) -> int:
                 return 2
             output = args.output
             return diff_snapshot(root, args.diff_snapshot, output, quiet=args.quiet)
+
+        if args.manifest:
+            return run_manifest(
+                root,
+                args.output,
+                layout=args.layout,
+                where=where,
+                where_expr=args.where,
+                include_extras=args.include_extras,
+                decode_pcm=args.decode_pcm,
+                ffmpeg=args.ffmpeg,
+                quiet=args.quiet,
+            )
+
+        if args.verify_manifest is not None:
+            if not args.verify_manifest.strip():
+                print("error: blank --verifyManifest path", file=sys.stderr)
+                return 2
+            return run_verify_manifest(
+                root,
+                args.verify_manifest,
+                args.output,
+                layout=args.layout,
+                where=where,
+                where_expr=args.where,
+                include_extras=True if args.include_extras else None,
+                decode_pcm=args.decode_pcm,
+                ffmpeg=args.ffmpeg,
+                verbose=args.verbose,
+                quiet=args.quiet,
+                json_mode=args.json,
+                fail_on_findings=args.fail_on_findings,
+            )
 
         if args.export_db:
             return write_export_db(

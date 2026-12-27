@@ -1,4 +1,4 @@
-lattice 6.13.0 - filesystem-first music library toolkit
+lattice 6.14.0 - filesystem-first music library toolkit
 
 usage: lattice MODE [ROOT] [options]
        lattice help MODE    full help for one mode
@@ -12,11 +12,16 @@ LIBRARY TREES & EXPORTS
   --exportDb    Library as a SQLite database
 
 REPORTS & SNAPSHOTS
-  --stats           Format, bitrate, rating, genre breakdowns
-  --snapshot        Per-file TSV (the --diff baseline)
-  --diff SNAPSHOT   Replay a snapshot against the current tree
-  --playlist        Smart .m3u playlist from a rule
-  --checkPlaylists  Verify the library's .m3u playlists
+  --stats                   Format, bitrate, rating, genre breakdowns
+  --snapshot                Per-file TSV (the --diff baseline)
+  --diff SNAPSHOT           Replay a snapshot against the current tree
+  --manifest                Portable audio preservation manifest
+                            (full/stream/PCM fixity)
+  --verifyManifest MANIFEST
+                            Verify a tree or replica against a preservation
+                            manifest
+  --playlist                Smart .m3u playlist from a rule
+  --checkPlaylists          Verify the library's .m3u playlists
 
 INTEGRITY (decode checks)
   --testFLAC  Verify FLAC files (flac -t / ffmpeg)

@@ -28,6 +28,7 @@ from lattice.config import (
     DEFAULT_HEALTH_OUTPUT,
     DEFAULT_HEALTH_SCORE_OUTPUT,
     DEFAULT_JUNK_FRAME_OUTPUT,
+    DEFAULT_MANIFEST_OUTPUT,
     DEFAULT_MISSING_ART_OUTPUT,
     DEFAULT_MP3_OUTPUT,
     DEFAULT_OPUS_OUTPUT,
@@ -39,6 +40,7 @@ from lattice.config import (
     DEFAULT_SNAPSHOT_OUTPUT,
     DEFAULT_STRAY_AUDIT_OUTPUT,
     DEFAULT_TAG_AUDIT_OUTPUT,
+    DEFAULT_VERIFY_MANIFEST_OUTPUT,
     DEFAULT_WAV_OUTPUT,
     DEFAULT_WMA_OUTPUT,
     get_layout,
@@ -89,6 +91,7 @@ from lattice.modes.library import (
 )
 from lattice.modes.lyrics import run_lyrics
 from lattice.modes.playlists import generate_playlist, run_check_playlists
+from lattice.modes.preservation import run_manifest, run_verify_manifest
 from lattice.modes.replaygain import run_replaygain
 from lattice.modes.retag import run_retag
 from lattice.modes.stats import run_stats
@@ -184,6 +187,8 @@ _LIB_SECTIONS = [
             "Write library snapshot",
             "Diff against a snapshot",
             "Export library database",
+            "Write preservation manifest",
+            "Verify preservation manifest",
         ],
     ),
     ("", ["Back to main menu"]),
@@ -271,6 +276,9 @@ _LIB_ALIASES: dict[str, tuple | None] = {
     "db": (0, 7),
     "exportdb": (0, 7),
     "export-db": (0, 7),
+    "manifest": (0, 8),
+    "verifymanifest": (0, 9),
+    "verify-manifest": (0, 9),
     "back": None,
     "": None,
 }
@@ -431,6 +439,50 @@ def _library_submenu(roots: list[str]) -> None:
                     roots,
                     output,
                     layout=get_layout(),
+                    quiet=False,
+                    footer=out_note(output),
+                )
+            elif result == (0, 8):
+                if len(roots) != 1:
+                    notify("Preservation manifests need exactly one library root.")
+                    continue
+                output = prompt_out("Manifest file", DEFAULT_MANIFEST_OUTPUT)
+                include_extras = ask_yn(
+                    "Include album extras (artwork/cue/log/lyrics)? (y/N)"
+                )
+                decode_pcm = ask_yn("Verify decoded PCM via ffmpeg too? (y/N)")
+                run_with_capture(
+                    "Write preservation manifest",
+                    run_manifest,
+                    roots,
+                    output,
+                    layout=get_layout(),
+                    include_extras=include_extras,
+                    decode_pcm=decode_pcm,
+                    quiet=False,
+                    footer=out_note(output),
+                )
+            elif result == (0, 9):
+                if len(roots) != 1:
+                    notify(
+                        "Preservation manifest verification needs exactly one library root."
+                    )
+                    continue
+                manifest = prompt_out("Baseline manifest file to verify against", "")
+                output = prompt_out("Report file", DEFAULT_VERIFY_MANIFEST_OUTPUT)
+                include_extras = ask_yn("Force-include album extras? (y/N)")
+                decode_pcm = ask_yn("Verify decoded PCM via ffmpeg too? (y/N)")
+                verbose = ask_yn("Include empty sections in report? (y/N)")
+                run_with_capture(
+                    "Verify preservation manifest",
+                    run_verify_manifest,
+                    roots,
+                    manifest,
+                    output,
+                    layout=get_layout(),
+                    include_extras=True if include_extras else None,
+                    decode_pcm=decode_pcm,
+                    verbose=verbose,
                     quiet=False,
                     footer=out_note(output),
                 )

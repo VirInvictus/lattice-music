@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Audio preservation manifest | v6.14.0 (2026-12-27) | Read-only portable `--manifest` and `--verifyManifest` (`--replica`, `--include-extras`, `--decode-pcm`) separating full-file SHA-256, parsed encoded-stream SHA-256, RFC 9639 FLAC STREAMINFO PCM MD5, and optional decoded-PCM evidence (#63) |
 | vir-tui 2.8.0 adoption | v6.13.0 (2026-12-27) | `vir-tui>=2.8.0` floor bump, `uv.lock` relock, TUI menu cursor persistence via `default=last_choice`, and removal of dead `"fallback"` checks (#62) |
 | Transcode byte safety | v6.12.1 (2026-12-27) | Unique exclusive flac2opus staging, atomic no-clobber commit, post-save decode/metadata/digest verification, source-digest recheck before retirement, and safe bounded mirror refresh (#64) |
 | Feature cut | v6.12.0 (2026-12-18) | Unreachable optional-dependency shims deleted and the dead `--health --verbose` flag cut (#59) |
