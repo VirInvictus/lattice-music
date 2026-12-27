@@ -7,11 +7,13 @@ script's apply-by-default so aliases and cron don't change). The scripts/
 directory retires once the aliases and cron that hit the launchers are
 migrated (no named version); use `lattice --flac2opus [ROOT] --apply`.
 
-The tool's behavior is unchanged, including the 6.6.2 hardening: a
+The tool's behavior includes the 6.6.2 and 6.12.1 safety hardening: a
 pre-existing same-stem .opus is never overwritten or deleted, every
-conversion goes through a temp file committed atomically only after the
-duration check, tag copy, and save succeed, and the FLAC's own REPLAYGAIN_*
-stamps are not copied onto the Opus output.
+conversion stages to a unique exclusive same-directory temp file, verifies
+post-save duration, metadata coverage, and an independent ffmpeg decode pass,
+fsyncs and hashes the candidate, publishes with an atomic no-clobber commit,
+re-verifies the source FLAC's exact byte digest before retirement, and never
+copies the FLAC's own REPLAYGAIN_* stamps onto the Opus output.
 """
 
 import argparse

@@ -234,24 +234,22 @@ def json_report(mode: str, roots: list[str], findings: int, payload) -> str:
     )
 
 
-def json_summary(mode: str, root, dry_run: bool, counts: dict) -> str:
+def json_summary(
+    mode: str, root, dry_run: bool, counts: dict, *, extra: dict | None = None
+) -> str:
     """The write-run machine summary (--json): the mode, the single root it
     was pointed at, whether it committed or previewed, and the run's counters."""
     import json
 
-    return (
-        json.dumps(
-            {
-                "mode": mode,
-                "root": str(root),
-                "dry_run": dry_run,
-                "counts": counts,
-            },
-            indent=2,
-            ensure_ascii=False,
-        )
-        + "\n"
-    )
+    doc: dict = {
+        "mode": mode,
+        "root": str(root),
+        "dry_run": dry_run,
+        "counts": counts,
+    }
+    if extra:
+        doc.update(extra)
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
 def iter_audio_dirs(root):

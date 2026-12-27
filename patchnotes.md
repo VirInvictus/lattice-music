@@ -1,5 +1,16 @@
 # lattice-music Patch Notes
 
+## v6.12.1 (2026-12-27): Verify exact bytes and block late collisions in flac2opus
+
+- `--flac2opus` now stages each encode to a unique exclusive same-directory temp file (`O_CREAT | O_EXCL`) instead of a shared `.opus.part` path, preventing concurrent runs from colliding on staging files.
+- Publication uses an atomic no-clobber `os.link` commit with file and parent-directory fsyncs: a destination that appears after the initial existence check is refused with both the late destination and the original FLAC left untouched, and filesystems that do not support hardlinks refuse cleanly instead of falling back to a clobbering `os.replace`.
+- Candidates are verified after tag save before publication: re-opened duration and copied metadata coverage are checked, an independent `ffmpeg -v error -i <stage> -f null -` decode pass rejects equal-duration corrupt streams, and the saved bytes are fsynced and SHA-256 hashed.
+- Source FLAC byte identity (size, SHA-256, regular-file inode/device) is recorded at plan/prepare time and re-verified under the safe root boundary immediately before retirement: a replaced source (even of identical size), symlink/foreign path, or interrupted commit fails closed and retains the original FLAC.
+- In `--dest` mirror mode, `--refresh` no longer pre-deletes the existing mirror file before encoding; it verifies the prior mirror digest and atomically swaps only after the replacement passes all checks, preserving the prior copy on failure or concurrent modification.
+- Every conversion records an exact `TranscodeReceipt` (source and candidate SHA-256 digests, explicit `lossless_equivalent: false` lossy-derivative marker, verification flags, `no_size_reduction` flag, and recovery status) in the run log and `--json` summary.
+
+Tracks #64.
+
 ## v6.12.0 (2026-12-18): Drop vestigial mutagen guards and dead health parameter
 
 - mutagen is a mandatory runtime dependency, so the unreachable `HAVE_MUTAGEN_BASE`/`HAVE_MUTAGEN_MP3` optional-dependency shims are gone: the conditional import blocks in `tags.py` are direct imports now, and the 20 permanently dead guards across `tags.py`, `artwork.py`, `audit.py`, and `integrity.py` (including `artwork.py`'s checks beside its own hard top-level mutagen imports) are deleted with their dead early returns.

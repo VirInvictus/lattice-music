@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Transcode byte safety | v6.12.1 (2026-12-27) | Unique exclusive flac2opus staging, atomic no-clobber commit, post-save decode/metadata/digest verification, source-digest recheck before retirement, and safe bounded mirror refresh (#64) |
 | Feature cut | v6.12.0 (2026-12-18) | Unreachable optional-dependency shims deleted and the dead `--health --verbose` flag cut (#59) |
 | Feature proposals | v6.11.0 (2026-12-18) | Rule-grammar fields and helpers, the flac2opus mirror export, lyrics resilience layers, and validated cover sourcing with a Cover Art Archive fallback (#53, #55, #56, #54) |
 | Config, health, and resume hardening | v6.10.0 (2026-12-18) | Fail-closed rating config, atomic saves, the flag-applicability net, single-open health walks, fail-fast diff/export validation, stat-keyed resume across five formats, scoped totals, and the where-layout fallback (#48, #47, #49, #50) |
