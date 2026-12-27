@@ -1,6 +1,6 @@
 # lattice-music Application Specification
 
-**Version:** 6.14.0\
+**Version:** 6.14.1\
 **Language:** Python 3.14+  
 **Dependencies:** `mutagen`, `tqdm`, `vir-tui`  
 **License:** MIT

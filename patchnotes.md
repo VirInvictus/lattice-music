@@ -1,5 +1,14 @@
 # lattice-music Patch Notes
 
+## v6.14.1 (2026-12-27): Refresh TUI screenshot and clean up README examples and requirements
+
+- Recaptured `docs/screenshots/tui.png` against the current `vir-tui` 2.8+ TUI menu, showing all 5 Artwork entries (including `Embed folder art`), all 12 Metadata entries (including `Library health digest`), and all 12 Maintenance entries.
+- Added `rsgain` install instructions directly to `README.md`'s `## Requirements` section alongside `flac` and `ffmpeg` (also noting `ffmpeg` usage in `--flac2opus` and `--manifest --decode-pcm`).
+- Promoted the write-mode reference contracts (APEv2-to-ID3 migration table, `--target-lufs` table, `genre_map.tsv` format, `--genreMap` staging inbox / vocabulary gate, and `--clean` safety rules) into `## Write modes` and condensed the deprecated `## Companion scripts` section into a migration table plus short anchor-preserving launcher notes.
+- Standardized public examples in `README.md` on portable `~/Music` and `~/Music/Unfiltered` paths, removing personal `/mnt/SharedData/Music` and `~/Downloads/Nicotine/Completed` paths.
+
+Tracks #52.
+
 ## v6.14.0 (2026-12-27): Add portable audio preservation manifest and baseline verification
 
 - Added `--manifest` (read-only) to generate a versioned, portable JSON audio preservation manifest (`lattice.audio_preservation_manifest` `1.0`) for one library root using root-relative POSIX identities only (never emitting absolute paths or exported file/lyric contents) plus a deterministic BagIt-style payload digest.
