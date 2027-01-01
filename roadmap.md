@@ -9,6 +9,7 @@
 
 | Batch | Shipped | What it gave the tool |
 |---|---|---|
+| Cover-art dry-run prompt | v6.14.2 (2027-01-01) | Raised the vir-tui minimum to 2.19.0 so answering Yes to the cover-art dry-run prompt previews extraction (#65) |
 | Docs & screenshot refresh | v6.14.1 (2026-12-27) | Recaptured `docs/screenshots/tui.png` against the live v6.14 TUI, added `rsgain` to README Requirements, standardized portable paths, and promoted write-mode reference tables out of deprecated Companion scripts (#52) |
 | Audio preservation manifest | v6.14.0 (2026-12-27) | Read-only portable `--manifest` and `--verifyManifest` (`--replica`, `--include-extras`, `--decode-pcm`) separating full-file SHA-256, parsed encoded-stream SHA-256, RFC 9639 FLAC STREAMINFO PCM MD5, and optional decoded-PCM evidence (#63) |
 | vir-tui 2.8.0 adoption | v6.13.0 (2026-12-27) | `vir-tui>=2.8.0` floor bump, `uv.lock` relock, TUI menu cursor persistence via `default=last_choice`, and removal of dead `"fallback"` checks (#62) |

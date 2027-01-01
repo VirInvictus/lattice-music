@@ -96,6 +96,27 @@ class InteractiveMenuWiringTests(unittest.TestCase):
         self.assertFalse(seen["in_session"])
         self.assertFalse(utils.in_session())
 
+    def test_yes_at_extract_art_prompt_requests_dry_run(self):
+        root = str(Path(__file__).parent / "fixtures" / "library")
+        screen = mock.Mock()
+        screen.getmaxyx.return_value = (24, 80)
+        screen.get_wch.side_effect = ["y", "\n"]
+        with (
+            _FakeSession(screen),
+            mock.patch.object(vir_tui.menu, "_USE_CURSES", True),
+            mock.patch("curses.color_pair", return_value=0),
+            mock.patch.object(tui, "get_library_roots", return_value=[root]),
+            mock.patch.object(tui, "get_library_root", return_value=root),
+            mock.patch.object(tui, "reset_terminal"),
+            mock.patch.object(tui, "_select_main", side_effect=[(2, 0), tui._SEL_QUIT]),
+            mock.patch.object(tui, "run_with_capture") as capture,
+        ):
+            self.assertEqual(tui._menu_session(), 0)
+
+        capture.assert_called_once_with(
+            "Extract cover art", tui.run_extract_art, [root], quiet=False, dry_run=True
+        )
+
 
 class _PromptScript:
     """Answers vir_tui prompts by substring, so each parity case states only

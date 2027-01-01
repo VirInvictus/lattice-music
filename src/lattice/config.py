@@ -3,7 +3,7 @@ import sys
 import os
 import re
 
-VERSION = "6.14.1"
+VERSION = "6.14.2"
 
 DEFAULT_LIBRARY_OUTPUT = "music_library.txt"
 DEFAULT_FLAC_OUTPUT = "flac_errors.txt"

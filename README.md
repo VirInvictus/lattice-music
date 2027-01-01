@@ -123,7 +123,7 @@ pip install lattice-music
 
 ## Requirements
 
-Runtime dependencies are `mutagen`, `tqdm`, and `vir-tui` (installed automatically; `vir-tui` powers the interactive TUI). The integrity, transcode, preservation, and ReplayGain modes shell out to system tools:
+Runtime dependencies are `mutagen`, `tqdm`, and `vir-tui` 2.19.0 or newer (installed automatically). The integrity, transcode, preservation, and ReplayGain modes shell out to system tools:
 
 - [`flac`](https://xiph.org/flac/): used by `--testFLAC` (preferred)
 - [`ffmpeg`](https://ffmpeg.org/): used by `--testMP3`, `--testOpus`, `--testWAV`, `--testWMA`, `--testFLAC` fallback, `--flac2opus`, and `--manifest --decode-pcm`

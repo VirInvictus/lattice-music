@@ -1,5 +1,12 @@
 # lattice-music Patch Notes
 
+## v6.14.2 (2027-01-01): Honor dry-run answers in the cover-art menu
+
+- Raised the runtime and Hatch minimum to `vir-tui>=2.19.0`, whose Yes/No prompt recognizes `y` in the full-screen menu. Answering Yes to `Dry run?` now previews embedded cover extraction without creating cover files.
+- Added regression coverage that sends `y` and Enter through the real prompt and checks that the menu requests a dry run.
+
+Tracks #65.
+
 ## v6.14.1 (2026-12-27): Refresh TUI screenshot and clean up README examples and requirements
 
 - Recaptured `docs/screenshots/tui.png` against the current `vir-tui` 2.8+ TUI menu, showing all 5 Artwork entries (including `Embed folder art`), all 12 Metadata entries (including `Library health digest`), and all 12 Maintenance entries.
